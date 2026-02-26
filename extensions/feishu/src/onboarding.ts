@@ -5,8 +5,17 @@ import type {
   DmPolicy,
   WizardPrompter,
 } from "openclaw/plugin-sdk";
-import { addWildcardAllowFrom, DEFAULT_ACCOUNT_ID, formatDocsLink } from "openclaw/plugin-sdk";
-import { resolveFeishuCredentials } from "./accounts.js";
+import {
+  addWildcardAllowFrom,
+  DEFAULT_ACCOUNT_ID,
+  formatDocsLink,
+  promptAccountId,
+} from "openclaw/plugin-sdk";
+import {
+  listFeishuAccountIds,
+  resolveDefaultFeishuAccountId,
+  resolveFeishuCredentials,
+} from "./accounts.js";
 import { probeFeishu } from "./probe.js";
 import type { FeishuConfig } from "./types.js";
 
@@ -140,6 +149,33 @@ function setFeishuGroupPolicy(
   };
 }
 
+function patchFeishuAccount(
+  cfg: ClawdbotConfig,
+  accountId: string,
+  patch: Record<string, unknown>,
+): ClawdbotConfig {
+  const feishuCfg = cfg.channels?.feishu as FeishuConfig | undefined;
+  const existingAccounts = (feishuCfg?.accounts as Record<string, unknown> | undefined) ?? {};
+  const existingAccount =
+    (existingAccounts[accountId] as Record<string, unknown> | undefined) ?? {};
+  return {
+    ...cfg,
+    channels: {
+      ...cfg.channels,
+      feishu: {
+        ...cfg.channels?.feishu,
+        accounts: {
+          ...existingAccounts,
+          [accountId]: {
+            ...existingAccount,
+            ...patch,
+          },
+        },
+      },
+    },
+  };
+}
+
 function setFeishuGroupAllowFrom(cfg: ClawdbotConfig, groupAllowFrom: string[]): ClawdbotConfig {
   return {
     ...cfg,
@@ -199,7 +235,7 @@ export const feishuOnboardingAdapter: ChannelOnboardingAdapter = {
     };
   },
 
-  configure: async ({ cfg, prompter }) => {
+  configure: async ({ cfg, prompter, shouldPromptAccountIds }) => {
     const feishuCfg = cfg.channels?.feishu as FeishuConfig | undefined;
     const resolved = resolveFeishuCredentials(feishuCfg);
     const hasConfigCreds = Boolean(feishuCfg?.appId?.trim() && feishuCfg?.appSecret?.trim());
@@ -207,64 +243,133 @@ export const feishuOnboardingAdapter: ChannelOnboardingAdapter = {
       !hasConfigCreds && process.env.FEISHU_APP_ID?.trim() && process.env.FEISHU_APP_SECRET?.trim(),
     );
 
+    // When adding a second+ agent, prompt for account ID so each agent
+    // gets its own named account instead of overwriting the top-level config.
+    const defaultAccountId = resolveDefaultFeishuAccountId(cfg);
+    let accountId = defaultAccountId;
+    if (shouldPromptAccountIds) {
+      accountId = await promptAccountId({
+        cfg,
+        prompter,
+        label: "Feishu",
+        currentId: defaultAccountId,
+        listAccountIds: listFeishuAccountIds,
+        defaultAccountId,
+      });
+    }
+    const isNamedAccount = accountId !== DEFAULT_ACCOUNT_ID;
+
     let next = cfg;
     let appId: string | null = null;
     let appSecret: string | null = null;
 
-    if (!resolved) {
-      await noteFeishuCredentialHelp(prompter);
-    }
-
-    if (canUseEnv) {
-      const keepEnv = await prompter.confirm({
-        message: "FEISHU_APP_ID + FEISHU_APP_SECRET detected. Use env vars?",
-        initialValue: true,
-      });
-      if (keepEnv) {
-        next = {
-          ...next,
-          channels: {
-            ...next.channels,
-            feishu: { ...next.channels?.feishu, enabled: true },
-          },
-        };
+    // For named accounts, always prompt for new credentials
+    if (isNamedAccount) {
+      const existingAccount = (feishuCfg?.accounts as Record<string, FeishuConfig> | undefined)?.[
+        accountId
+      ];
+      const hasExistingAccountCreds = Boolean(
+        existingAccount?.appId?.trim() && existingAccount?.appSecret?.trim(),
+      );
+      if (hasExistingAccountCreds) {
+        const keep = await prompter.confirm({
+          message: `Feishu account "${accountId}" credentials already configured. Keep them?`,
+          initialValue: true,
+        });
+        if (!keep) {
+          const entered = await promptFeishuCredentials(prompter);
+          appId = entered.appId;
+          appSecret = entered.appSecret;
+        }
       } else {
-        const entered = await promptFeishuCredentials(prompter);
-        appId = entered.appId;
-        appSecret = entered.appSecret;
-      }
-    } else if (hasConfigCreds) {
-      const keep = await prompter.confirm({
-        message: "Feishu credentials already configured. Keep them?",
-        initialValue: true,
-      });
-      if (!keep) {
+        await noteFeishuCredentialHelp(prompter);
         const entered = await promptFeishuCredentials(prompter);
         appId = entered.appId;
         appSecret = entered.appSecret;
       }
     } else {
-      const entered = await promptFeishuCredentials(prompter);
-      appId = entered.appId;
-      appSecret = entered.appSecret;
+      if (!resolved) {
+        await noteFeishuCredentialHelp(prompter);
+      }
+
+      if (canUseEnv) {
+        const keepEnv = await prompter.confirm({
+          message: "FEISHU_APP_ID + FEISHU_APP_SECRET detected. Use env vars?",
+          initialValue: true,
+        });
+        if (keepEnv) {
+          next = {
+            ...next,
+            channels: {
+              ...next.channels,
+              feishu: { ...next.channels?.feishu, enabled: true },
+            },
+          };
+        } else {
+          const entered = await promptFeishuCredentials(prompter);
+          appId = entered.appId;
+          appSecret = entered.appSecret;
+        }
+      } else if (hasConfigCreds) {
+        const keep = await prompter.confirm({
+          message: "Feishu credentials already configured. Keep them?",
+          initialValue: true,
+        });
+        if (!keep) {
+          const entered = await promptFeishuCredentials(prompter);
+          appId = entered.appId;
+          appSecret = entered.appSecret;
+        }
+      } else {
+        const entered = await promptFeishuCredentials(prompter);
+        appId = entered.appId;
+        appSecret = entered.appSecret;
+      }
     }
 
     if (appId && appSecret) {
-      next = {
-        ...next,
-        channels: {
-          ...next.channels,
-          feishu: {
-            ...next.channels?.feishu,
-            enabled: true,
-            appId,
-            appSecret,
+      if (isNamedAccount) {
+        // Write to channels.feishu.accounts.<accountId>
+        const existingAccounts =
+          (feishuCfg?.accounts as Record<string, FeishuConfig> | undefined) ?? {};
+        next = {
+          ...next,
+          channels: {
+            ...next.channels,
+            feishu: {
+              ...next.channels?.feishu,
+              enabled: true,
+              accounts: {
+                ...existingAccounts,
+                [accountId]: {
+                  ...(existingAccounts[accountId] ?? {}),
+                  enabled: true,
+                  appId,
+                  appSecret,
+                },
+              },
+            },
           },
-        },
-      };
+        };
+      } else {
+        next = {
+          ...next,
+          channels: {
+            ...next.channels,
+            feishu: {
+              ...next.channels?.feishu,
+              enabled: true,
+              appId,
+              appSecret,
+            },
+          },
+        };
+      }
 
-      // Test connection
-      const testCfg = next.channels?.feishu as FeishuConfig;
+      // Test connection with the correct credentials
+      const testCfg = isNamedAccount
+        ? ({ ...feishuCfg, appId, appSecret } as FeishuConfig)
+        : (next.channels?.feishu as FeishuConfig);
       try {
         const probe = await probeFeishu(testCfg);
         if (probe.ok) {
@@ -283,7 +388,7 @@ export const feishuOnboardingAdapter: ChannelOnboardingAdapter = {
       }
     }
 
-    // Domain selection
+    // Domain selection — for named accounts, write to the account config
     const currentDomain = (next.channels?.feishu as FeishuConfig | undefined)?.domain ?? "feishu";
     const domain = await prompter.select({
       message: "Which Feishu domain?",
@@ -294,16 +399,22 @@ export const feishuOnboardingAdapter: ChannelOnboardingAdapter = {
       initialValue: currentDomain,
     });
     if (domain) {
-      next = {
-        ...next,
-        channels: {
-          ...next.channels,
-          feishu: {
-            ...next.channels?.feishu,
-            domain: domain as "feishu" | "lark",
+      if (isNamedAccount) {
+        next = patchFeishuAccount(next, accountId, {
+          domain: domain as "feishu" | "lark",
+        });
+      } else {
+        next = {
+          ...next,
+          channels: {
+            ...next.channels,
+            feishu: {
+              ...next.channels?.feishu,
+              domain: domain as "feishu" | "lark",
+            },
           },
-        },
-      };
+        };
+      }
     }
 
     // Group policy
@@ -317,12 +428,22 @@ export const feishuOnboardingAdapter: ChannelOnboardingAdapter = {
       initialValue: (next.channels?.feishu as FeishuConfig | undefined)?.groupPolicy ?? "allowlist",
     });
     if (groupPolicy) {
-      next = setFeishuGroupPolicy(next, groupPolicy as "open" | "allowlist" | "disabled");
+      if (isNamedAccount) {
+        next = patchFeishuAccount(next, accountId, {
+          groupPolicy: groupPolicy as "open" | "allowlist" | "disabled",
+        });
+      } else {
+        next = setFeishuGroupPolicy(next, groupPolicy as "open" | "allowlist" | "disabled");
+      }
     }
 
     // Group allowlist if needed
     if (groupPolicy === "allowlist") {
-      const existing = (next.channels?.feishu as FeishuConfig | undefined)?.groupAllowFrom ?? [];
+      const existing = isNamedAccount
+        ? (((next.channels?.feishu as FeishuConfig)?.accounts as Record<string, FeishuConfig>)?.[
+            accountId
+          ]?.groupAllowFrom ?? [])
+        : ((next.channels?.feishu as FeishuConfig | undefined)?.groupAllowFrom ?? []);
       const entry = await prompter.text({
         message: "Group chat allowlist (chat_ids)",
         placeholder: "oc_xxxxx, oc_yyyyy",
@@ -331,12 +452,16 @@ export const feishuOnboardingAdapter: ChannelOnboardingAdapter = {
       if (entry) {
         const parts = parseAllowFromInput(String(entry));
         if (parts.length > 0) {
-          next = setFeishuGroupAllowFrom(next, parts);
+          if (isNamedAccount) {
+            next = patchFeishuAccount(next, accountId, { groupAllowFrom: parts });
+          } else {
+            next = setFeishuGroupAllowFrom(next, parts);
+          }
         }
       }
     }
 
-    return { cfg: next, accountId: DEFAULT_ACCOUNT_ID };
+    return { cfg: next, accountId };
   },
 
   dmPolicy,
