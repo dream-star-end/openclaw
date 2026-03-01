@@ -20,6 +20,11 @@
           - "src/feishu/**"
           - "extensions/feishu/**"
           - "docs/channels/feishu.md"
+"channel: qq":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "extensions/qq/**"
+          - "docs/channels/qq.md"
 "channel: googlechat":
   - changed-files:
       - any-glob-to-any-file:
