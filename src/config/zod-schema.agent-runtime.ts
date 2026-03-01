@@ -752,6 +752,7 @@ export const ToolsSchema = z
       .object({
         enabled: z.boolean().optional(),
         allow: z.array(z.string()).optional(),
+        relayIntermediate: z.boolean().optional(),
       })
       .strict()
       .optional(),

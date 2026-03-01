@@ -542,6 +542,12 @@ export type ToolsConfig = {
     enabled?: boolean;
     /** Allowlist of agent ids or patterns (implementation-defined). */
     allow?: string[];
+    /**
+     * Relay intermediate A2A ping-pong messages back to the originating
+     * channel (e.g. Feishu group) so users can observe the conversation
+     * in real time. Default: false.
+     */
+    relayIntermediate?: boolean;
   };
   /**
    * Session tool visibility controls which sessions can be targeted by session tools
