@@ -848,18 +848,35 @@ export async function handleFeishuMessage(params: {
       groupConfig,
     });
 
-    if (requireMention && !ctx.mentionedBot) {
+    // Media-only messages (image/file/audio/video/sticker) cannot contain @mentions,
+    // so exempt them from requireMention when sent as a reply (clear user intent).
+    const mediaOnlyTypes = ["image", "file", "audio", "video", "sticker"];
+    const isMediaReply =
+      mediaOnlyTypes.includes(event.message.message_type) && Boolean(ctx.parentId);
+
+    if (requireMention && !ctx.mentionedBot && !isMediaReply) {
       log(
         `feishu[${account.accountId}]: message in group ${ctx.chatId} did not mention bot, recording to history`,
       );
       if (chatHistories) {
+        // Preserve @mention targets in history so other agents know this message
+        // was directed at a specific bot (prevents cross-agent task confusion).
+        // Replace Feishu placeholder keys (@_user_N) with readable @names.
+        const mentions = event.message.mentions ?? [];
+        let historyContent = parseMessageContent(event.message.content, event.message.message_type);
+        for (const m of mentions) {
+          historyContent = historyContent.replace(
+            new RegExp(escapeRegExp(m.key), "g"),
+            `@${m.name}`,
+          );
+        }
         recordPendingHistoryEntryIfEnabled({
           historyMap: chatHistories,
           historyKey: ctx.chatId,
           limit: historyLimit,
           entry: {
             sender: ctx.senderOpenId,
-            body: `${ctx.senderName ?? ctx.senderOpenId}: ${ctx.content}`,
+            body: `${ctx.senderName ?? ctx.senderOpenId}: ${historyContent}`,
             timestamp: Date.now(),
             messageId: ctx.messageId,
           },
@@ -1067,7 +1084,6 @@ export async function handleFeishuMessage(params: {
       log,
       accountId: account.accountId,
     });
-    const mediaPayload = buildAgentMediaPayload(mediaList);
 
     // Fetch quoted/replied message content if parentId exists
     let quotedContent: string | undefined;
@@ -1079,15 +1095,39 @@ export async function handleFeishuMessage(params: {
           accountId: account.accountId,
         });
         if (quotedMsg) {
-          quotedContent = quotedMsg.content;
+          const quotedMediaTypes = ["image", "file", "audio", "video", "sticker", "post"];
+          if (quotedMediaTypes.includes(quotedMsg.contentType) && mediaList.length === 0) {
+            // Quoted message is media — download it so the agent can see it
+            const quotedMedia = await resolveFeishuMediaList({
+              cfg,
+              messageId: quotedMsg.messageId,
+              messageType: quotedMsg.contentType,
+              content: quotedMsg.content,
+              maxBytes: mediaMaxBytes,
+              log,
+              accountId: account.accountId,
+            });
+            mediaList.push(...quotedMedia);
+            if (quotedMedia.length > 0) {
+              log(
+                `feishu[${account.accountId}]: downloaded ${quotedMedia.length} media from quoted message`,
+              );
+            }
+          }
+          // For non-media quoted messages, keep the text content as context
+          if (!quotedMediaTypes.includes(quotedMsg.contentType)) {
+            quotedContent = quotedMsg.content;
+          }
           log(
-            `feishu[${account.accountId}]: fetched quoted message: ${quotedContent?.slice(0, 100)}`,
+            `feishu[${account.accountId}]: fetched quoted message (type=${quotedMsg.contentType}): ${quotedMsg.content?.slice(0, 100)}`,
           );
         }
       } catch (err) {
         log(`feishu[${account.accountId}]: failed to fetch quoted message: ${String(err)}`);
       }
     }
+
+    const mediaPayload = buildAgentMediaPayload(mediaList);
 
     const envelopeOptions = core.channel.reply.resolveEnvelopeFormatOptions(cfg);
     const messageBody = buildFeishuAgentBody({
