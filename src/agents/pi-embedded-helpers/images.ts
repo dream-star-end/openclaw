@@ -29,6 +29,23 @@ export function isEmptyAssistantMessageContent(
   });
 }
 
+function isThinkingOrRedactedBlock(block: unknown): boolean {
+  if (!block || typeof block !== "object") {
+    return false;
+  }
+  const type = (block as { type?: unknown }).type;
+  return type === "thinking" || type === "redacted_thinking";
+}
+
+function findLastAssistantIndex(messages: AgentMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if ((messages[i] as { role?: unknown })?.role === "assistant") {
+      return i;
+    }
+  }
+  return -1;
+}
+
 export async function sanitizeSessionMessagesImages(
   messages: AgentMessage[],
   label: string,
@@ -60,8 +77,12 @@ export async function sanitizeSessionMessagesImages(
     allowNonImageSanitization && options?.sanitizeToolCallIds
       ? sanitizeToolCallIdsForCloudCodeAssist(messages, options.toolCallIdMode)
       : messages;
+
+  const lastAssistantIdx = findLastAssistantIndex(sanitizedIds);
+
   const out: AgentMessage[] = [];
-  for (const msg of sanitizedIds) {
+  for (let i = 0; i < sanitizedIds.length; i++) {
+    const msg = sanitizedIds[i];
     if (!msg || typeof msg !== "object") {
       out.push(msg);
       continue;
@@ -112,7 +133,14 @@ export async function sanitizeSessionMessagesImages(
       }
       const content = assistantMsg.content;
       if (Array.isArray(content)) {
-        if (!allowNonImageSanitization) {
+        // Claude API requires thinking/redacted_thinking blocks in the last
+        // assistant message to be byte-for-byte identical to the original
+        // response. Skip thought-signature stripping and empty-text filtering
+        // for the last assistant message when it contains thinking blocks.
+        const isLastAssistantWithThinking =
+          i === lastAssistantIdx && content.some(isThinkingOrRedactedBlock);
+
+        if (!allowNonImageSanitization || isLastAssistantWithThinking) {
           const nextContent = (await sanitizeContentBlocksImages(
             content as unknown as ContentBlock[],
             label,

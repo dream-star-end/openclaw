@@ -234,7 +234,36 @@ describe("sanitizeSessionMessagesImages", () => {
   });
 
   describe("thought_signature stripping", () => {
-    it("strips msg_-prefixed thought_signature from assistant message content blocks", async () => {
+    it("strips msg_-prefixed thought_signature from non-last assistant messages", async () => {
+      const input = [
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: "hello", thought_signature: "msg_abc123" },
+            {
+              type: "thinking",
+              thinking: "reasoning",
+              thought_signature: "AQID",
+            },
+          ],
+        },
+        { role: "user", content: "follow-up" },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "reply" }],
+        },
+      ] as unknown as AgentMessage[];
+
+      const out = await sanitizeSessionMessagesImages(input, "test");
+
+      expect(out).toHaveLength(3);
+      const content = (out[0] as { content?: unknown[] }).content;
+      expect(content).toHaveLength(2);
+      expect("thought_signature" in ((content?.[0] ?? {}) as object)).toBe(false);
+      expect((content?.[1] as { thought_signature?: unknown })?.thought_signature).toBe("AQID");
+    });
+
+    it("preserves last assistant message with thinking blocks untouched", async () => {
       const input = [
         {
           role: "assistant",
@@ -254,8 +283,31 @@ describe("sanitizeSessionMessagesImages", () => {
       expect(out).toHaveLength(1);
       const content = (out[0] as { content?: unknown[] }).content;
       expect(content).toHaveLength(2);
-      expect("thought_signature" in ((content?.[0] ?? {}) as object)).toBe(false);
+      // Last assistant with thinking blocks: thought_signature preserved on all blocks
+      expect((content?.[0] as { thought_signature?: unknown })?.thought_signature).toBe(
+        "msg_abc123",
+      );
       expect((content?.[1] as { thought_signature?: unknown })?.thought_signature).toBe("AQID");
+    });
+
+    it("preserves empty text blocks in last assistant message with thinking blocks", async () => {
+      const input = [
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "reasoning", signature: "base64sig" },
+            { type: "text", text: "" },
+            { type: "text", text: "visible reply" },
+          ],
+        },
+      ] as unknown as AgentMessage[];
+
+      const out = await sanitizeSessionMessagesImages(input, "test");
+
+      expect(out).toHaveLength(1);
+      const content = (out[0] as { content?: unknown[] }).content;
+      // All blocks preserved including empty text — must not alter last assistant's structure
+      expect(content).toHaveLength(3);
     });
   });
 });
