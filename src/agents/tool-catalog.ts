@@ -233,6 +233,50 @@ const CORE_TOOL_DEFINITIONS: CoreToolDefinition[] = [
     profiles: [],
     includeInOpenClawGroup: true,
   },
+  {
+    id: "image_gen",
+    label: "image_gen",
+    description: "AI image generation from text prompts",
+    sectionId: "media",
+    profiles: ["coding"],
+    includeInOpenClawGroup: true,
+  },
+  {
+    id: "image_edit",
+    label: "image_edit",
+    description:
+      "AI image editing: wan2.6-image / wan2.5-i2i (style, repaint, upscale, watermark removal)",
+    sectionId: "media",
+    profiles: ["coding"],
+    includeInOpenClawGroup: true,
+  },
+  {
+    id: "video_gen",
+    label: "video_gen",
+    description:
+      "AI video generation: text-to-video, image-to-video, reference-to-video (wan2.6 series)",
+    sectionId: "media",
+    profiles: ["coding"],
+    includeInOpenClawGroup: true,
+  },
+  {
+    id: "tts_gen",
+    label: "tts_gen",
+    description:
+      "Speech synthesis & voice cloning (CosyVoice TTS): text to audio, clone user voice from audio sample",
+    sectionId: "media",
+    profiles: ["coding"],
+    includeInOpenClawGroup: true,
+  },
+  {
+    id: "video_edit",
+    label: "video_edit",
+    description:
+      "Universal video editing (wanx2.1-vace-plus): multi-image reference, video repainting, local editing with mask, video extension, canvas outpainting",
+    sectionId: "media",
+    profiles: ["coding"],
+    includeInOpenClawGroup: true,
+  },
 ];
 
 const CORE_TOOL_BY_ID = new Map<string, CoreToolDefinition>(
@@ -258,7 +302,7 @@ const CORE_TOOL_PROFILES: Record<ToolProfileId, ToolProfilePolicy> = {
   full: {},
 };
 
-function buildCoreToolGroupMap() {
+function buildCoreToolGroupMap(): Record<string, string[]> {
   const sectionToolMap = new Map<string, string[]>();
   for (const tool of CORE_TOOL_DEFINITIONS) {
     const groupId = `group:${tool.sectionId}`;

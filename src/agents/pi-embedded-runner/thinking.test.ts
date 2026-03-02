@@ -57,4 +57,74 @@ describe("dropThinkingBlocks", () => {
     const assistant = result[0] as Extract<AgentMessage, { role: "assistant" }>;
     expect(assistant.content).toEqual([{ type: "text", text: "" }]);
   });
+
+  it("drops redacted_thinking blocks", () => {
+    const messages: AgentMessage[] = [
+      {
+        role: "assistant",
+        content: [
+          { type: "redacted_thinking", data: "base64data" },
+          { type: "thinking", thinking: "reasoning" },
+          { type: "text", text: "visible" },
+        ],
+      } as unknown as AgentMessage,
+    ];
+
+    const result = dropThinkingBlocks(messages);
+    const assistant = result[0] as Extract<AgentMessage, { role: "assistant" }>;
+    expect(result).not.toBe(messages);
+    expect(assistant.content).toEqual([{ type: "text", text: "visible" }]);
+  });
+
+  it("handles null/undefined content blocks without crashing", () => {
+    const messages: AgentMessage[] = [
+      {
+        role: "assistant",
+        content: [
+          null as unknown,
+          { type: "thinking", thinking: "hmm" },
+          undefined as unknown,
+          { type: "text", text: "visible" },
+        ],
+      } as unknown as AgentMessage,
+    ];
+    const result = dropThinkingBlocks(messages);
+    const assistant = result[0] as Extract<AgentMessage, { role: "assistant" }>;
+    expect(assistant.content).toContainEqual({ type: "text", text: "visible" });
+    // null/undefined blocks should be preserved (not thinking blocks)
+    expect(assistant.content.length).toBe(3);
+  });
+
+  it("handles mixed assistant and user messages with partial thinking", () => {
+    const messages: AgentMessage[] = [
+      { role: "user", content: "question 1" } as AgentMessage,
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "a" },
+          { type: "text", text: "answer 1" },
+        ],
+      } as unknown as AgentMessage,
+      { role: "user", content: "question 2" } as AgentMessage,
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "answer 2" }],
+      } as AgentMessage,
+    ];
+    const result = dropThinkingBlocks(messages);
+    expect(result).not.toBe(messages);
+    expect(result).toHaveLength(4);
+    const a1 = result[1] as Extract<AgentMessage, { role: "assistant" }>;
+    expect(a1.content).toEqual([{ type: "text", text: "answer 1" }]);
+    const a2 = result[3] as Extract<AgentMessage, { role: "assistant" }>;
+    expect(a2.content).toEqual([{ type: "text", text: "answer 2" }]);
+  });
+
+  it("handles empty content array", () => {
+    const messages: AgentMessage[] = [
+      { role: "assistant", content: [] } as unknown as AgentMessage,
+    ];
+    const result = dropThinkingBlocks(messages);
+    expect(result).toBe(messages);
+  });
 });
