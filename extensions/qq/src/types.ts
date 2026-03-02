@@ -29,7 +29,7 @@ export type QQMessageContext = {
 };
 
 export type QQSendResult = {
-  messageId?: string;
+  messageId: string;
 };
 
 export type QQProbeResult = BaseProbeResult<string> & {

@@ -9,10 +9,9 @@ export const qqOutbound: ChannelOutboundAdapter = {
   textChunkLimit: 2000,
   sendText: async ({ cfg, to, text, accountId }) => {
     const result = await sendQQMessage({ cfg, to, text, accountId: accountId ?? undefined });
-    return { channel: "qq", ...result };
+    return { channel: "qq", messageId: result.messageId };
   },
   sendMedia: async ({ cfg, to, text, accountId }) => {
-    // QQ media upload requires a separate file upload API; for now send text fallback
     if (text?.trim()) {
       const result = await sendQQMessage({
         cfg,
@@ -20,8 +19,8 @@ export const qqOutbound: ChannelOutboundAdapter = {
         text,
         accountId: accountId ?? undefined,
       });
-      return { channel: "qq", ...result };
+      return { channel: "qq", messageId: result.messageId };
     }
-    return { channel: "qq" };
+    return { channel: "qq", messageId: "" };
   },
 };

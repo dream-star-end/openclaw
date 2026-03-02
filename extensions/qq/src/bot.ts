@@ -128,7 +128,9 @@ export async function handleQQMessage(params: {
       !isGroup &&
       dmPolicy !== "allowlist" &&
       (dmPolicy !== "open" || shouldComputeCommandAuthorized)
-        ? await core.channel.pairing.readAllowFromStore("qq").catch(() => [])
+        ? await core.channel.pairing
+            .readAllowFromStore({ channel: "qq", accountId })
+            .catch(() => [])
         : [];
     const effectiveDmAllowFrom = [...configAllowFrom, ...storeAllowFrom];
     const dmAllowed = resolveQQAllowlistMatch({
@@ -141,6 +143,7 @@ export async function handleQQMessage(params: {
         const { code, created } = await core.channel.pairing.upsertPairingRequest({
           channel: "qq",
           id: ctx.senderOpenId,
+          accountId,
           meta: {},
         });
         if (created) {

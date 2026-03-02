@@ -149,7 +149,7 @@ const plugin = {
                   agentId: ctx.agentId,
                   commitment,
                   cronAdded: false,
-                  channel: ctx.channel,
+                  channel: ctx.messageProvider,
                 });
               }
               api.logger.warn(
@@ -221,9 +221,9 @@ const plugin = {
       workflowTracker.recordToolCall(event.toolName);
 
       // Detect successful cron.add calls for commitment tracking
-      if (event.toolName === "cron" && !event.isError) {
-        const args = event.args as Record<string, unknown> | undefined;
-        if (args && typeof args.action === "string" && args.action.toLowerCase() === "add") {
+      if (event.toolName === "cron" && !event.error) {
+        const params = event.params as Record<string, unknown> | undefined;
+        if (params && typeof params.action === "string" && params.action.toLowerCase() === "add") {
           commitmentTracker.markCronAdded();
         }
       }

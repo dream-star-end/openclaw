@@ -65,7 +65,7 @@ export async function sendQQMessage(params: SendQQMessageParams): Promise<QQSend
       msgId: replyToMsgId,
       msgSeq,
     });
-    return { messageId: res.id };
+    return { messageId: res.id ?? "" };
   }
 
   const res = await client.sendC2CMessage(target.id, {
@@ -73,5 +73,5 @@ export async function sendQQMessage(params: SendQQMessageParams): Promise<QQSend
     msgId: replyToMsgId,
     msgSeq,
   });
-  return { messageId: res.id };
+  return { messageId: res.id ?? "" };
 }
