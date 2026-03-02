@@ -1,0 +1,49 @@
+{
+  "id": "user-evolution",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "profileExtraction": {
+        "type": "object",
+        "description": "Controls automatic profile extraction from conversations",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "minMessages": {
+            "type": "number",
+            "default": 3,
+            "description": "Minimum user messages per session to trigger extraction"
+          }
+        }
+      },
+      "feedbackDetection": {
+        "type": "object",
+        "description": "Controls implicit and explicit feedback detection",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      },
+      "reflection": {
+        "type": "object",
+        "description": "Controls the periodic reflection engine",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "minFeedbackCount": {
+            "type": "number",
+            "default": 5,
+            "description": "Minimum feedback entries before triggering reflection"
+          }
+        }
+      }
+    }
+  }
+}

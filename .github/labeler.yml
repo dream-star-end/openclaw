@@ -261,3 +261,11 @@
   - changed-files:
       - any-glob-to-any-file:
           - "extensions/talk-voice/**"
+"extensions: social-ops":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "extensions/social-ops/**"
+"extensions: user-evolution":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "extensions/user-evolution/**"

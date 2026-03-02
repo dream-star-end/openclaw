@@ -1,0 +1,23 @@
+{
+  "name": "@openclaw/user-evolution",
+  "version": "2026.2.25",
+  "private": true,
+  "description": "OpenClaw self-evolution plugin: user profile, feedback loop, and adaptive learning",
+  "type": "module",
+  "dependencies": {
+    "@sinclair/typebox": "0.34.48"
+  },
+  "devDependencies": {
+    "openclaw": "workspace:*"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ],
+    "install": {
+      "npmSpec": "@openclaw/user-evolution",
+      "localPath": "extensions/user-evolution",
+      "defaultChoice": "local"
+    }
+  }
+}
