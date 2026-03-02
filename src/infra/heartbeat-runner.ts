@@ -611,11 +611,13 @@ export async function runHeartbeatOnce(opts: {
 
   const startedAt = opts.deps?.nowMs?.() ?? Date.now();
   if (!isWithinActiveHours(cfg, heartbeat, startedAt)) {
+    log.info("heartbeat: skipped (quiet-hours)", { agentId });
     return { status: "skipped", reason: "quiet-hours" };
   }
 
   const queueSize = (opts.deps?.getQueueSize ?? getQueueSize)(CommandLane.Main);
   if (queueSize > 0) {
+    log.info("heartbeat: skipped (requests-in-flight)", { agentId, queueSize });
     return { status: "skipped", reason: "requests-in-flight" };
   }
 
@@ -628,6 +630,7 @@ export async function runHeartbeatOnce(opts: {
     reason: opts.reason,
   });
   if (preflight.skipReason) {
+    log.info("heartbeat: skipped", { agentId, reason: preflight.skipReason });
     emitHeartbeatEvent({
       status: "skipped",
       reason: preflight.skipReason,
@@ -686,6 +689,7 @@ export async function runHeartbeatOnce(opts: {
     SessionKey: sessionKey,
   };
   if (!visibility.showAlerts && !visibility.showOk && !visibility.useIndicator) {
+    log.info("heartbeat: skipped (alerts-disabled)", { agentId });
     emitHeartbeatEvent({
       status: "skipped",
       reason: "alerts-disabled",
@@ -769,9 +773,9 @@ export async function runHeartbeatOnce(opts: {
         sessionKey,
         updatedAt: previousUpdatedAt,
       });
-      // Prune the transcript to remove HEARTBEAT_OK turns
       await pruneHeartbeatTranscript(transcriptState);
       const okSent = await maybeSendHeartbeatOk();
+      log.info("heartbeat: ran", { agentId, reply: "empty", okSent });
       emitHeartbeatEvent({
         status: "ok-empty",
         reason: opts.reason,
@@ -805,9 +809,9 @@ export async function runHeartbeatOnce(opts: {
         sessionKey,
         updatedAt: previousUpdatedAt,
       });
-      // Prune the transcript to remove HEARTBEAT_OK turns
       await pruneHeartbeatTranscript(transcriptState);
       const okSent = await maybeSendHeartbeatOk();
+      log.info("heartbeat: ran", { agentId, reply: "HEARTBEAT_OK", okSent });
       emitHeartbeatEvent({
         status: "ok-token",
         reason: opts.reason,
@@ -957,6 +961,12 @@ export async function runHeartbeatOnce(opts: {
       }
     }
 
+    log.info("heartbeat: ran", {
+      agentId,
+      reply: "content",
+      chars: previewText?.length ?? 0,
+      channel: delivery.channel,
+    });
     emitHeartbeatEvent({
       status: "sent",
       to: delivery.to,

@@ -54,13 +54,19 @@ import type { TypingController } from "./typing.js";
 
 const BLOCK_REPLY_SEND_TIMEOUT_MS = 15_000;
 const UNSCHEDULED_REMINDER_NOTE =
-  "Note: I did not schedule a reminder in this turn, so this will not trigger automatically.";
+  "Note: I did not schedule a reminder in this turn, so this will not trigger automatically. " +
+  "Use the cron tool to create a scheduled task if periodic feedback is needed.\n" +
+  "注意：本轮未创建定时任务，上述承诺不会自动触发。如需定期反馈，请使用 cron 工具创建调度任务。";
 const REMINDER_COMMITMENT_PATTERNS: RegExp[] = [
   /\b(?:i\s*['’]?ll|i will)\s+(?:make sure to\s+)?(?:remember|remind|ping|follow up|follow-up|check back|circle back)\b/i,
   /\b(?:i\s*['’]?ll|i will)\s+(?:set|create|schedule)\s+(?:a\s+)?reminder\b/i,
+  // Chinese: periodic + action verbs
+  /(?:我会|我将|我来|让我).{0,10}(?:定期|定时|每隔|每\s*\d+\s*(?:分钟|小时|天)).{0,15}(?:汇报|反馈|检查|提醒|通知|报告|更新)/,
+  /(?:每|每隔)\s*\d+\s*(?:分钟|小时|天).{0,10}(?:给你|向你|跟你).{0,10}(?:汇报|反馈|更新|报告)/,
+  /(?:我会|我将|让我).{0,6}(?:持续|一直|不断).{0,10}(?:监控|跟踪|关注|观察)/,
 ];
 
-function hasUnbackedReminderCommitment(text: string): boolean {
+export function hasUnbackedReminderCommitment(text: string): boolean {
   const normalized = text.toLowerCase();
   if (!normalized.trim()) {
     return false;
