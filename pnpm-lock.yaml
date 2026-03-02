@@ -423,6 +423,16 @@ importers:
 
   extensions/slack: {}
 
+  extensions/social-ops:
+    dependencies:
+      '@sinclair/typebox':
+        specifier: 0.34.48
+        version: 0.34.48
+    devDependencies:
+      openclaw:
+        specifier: workspace:*
+        version: link:../..
+
   extensions/synology-chat:
     dependencies:
       zod:
@@ -451,6 +461,16 @@ importers:
       zod:
         specifier: ^4.3.6
         version: 4.3.6
+
+  extensions/user-evolution:
+    dependencies:
+      '@sinclair/typebox':
+        specifier: 0.34.48
+        version: 0.34.48
+    devDependencies:
+      openclaw:
+        specifier: workspace:*
+        version: link:../..
 
   extensions/voice-call:
     dependencies:

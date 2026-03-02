@@ -10,6 +10,8 @@ import { createCanvasTool } from "./tools/canvas-tool.js";
 import type { AnyAgentTool } from "./tools/common.js";
 import { createCronTool } from "./tools/cron-tool.js";
 import { createGatewayTool } from "./tools/gateway-tool.js";
+import { createImageEditTool } from "./tools/image-edit-tool.js";
+import { createImageGenTool } from "./tools/image-gen-tool.js";
 import { createImageTool } from "./tools/image-tool.js";
 import { createMessageTool } from "./tools/message-tool.js";
 import { createNodesTool } from "./tools/nodes-tool.js";
@@ -20,7 +22,10 @@ import { createSessionsListTool } from "./tools/sessions-list-tool.js";
 import { createSessionsSendTool } from "./tools/sessions-send-tool.js";
 import { createSessionsSpawnTool } from "./tools/sessions-spawn-tool.js";
 import { createSubagentsTool } from "./tools/subagents-tool.js";
+import { createTtsGenTool } from "./tools/tts-gen-tool.js";
 import { createTtsTool } from "./tools/tts-tool.js";
+import { createVideoEditTool } from "./tools/video-edit-tool.js";
+import { createVideoGenTool } from "./tools/video-gen-tool.js";
 import { createWebFetchTool, createWebSearchTool } from "./tools/web-tools.js";
 import { resolveWorkspaceRoot } from "./workspace-dir.js";
 
@@ -187,6 +192,11 @@ export function createOpenClawTools(options?: {
     ...(webFetchTool ? [webFetchTool] : []),
     ...(imageTool ? [imageTool] : []),
     ...(pdfTool ? [pdfTool] : []),
+    createImageGenTool({ workspaceDir }),
+    createImageEditTool({ workspaceDir }),
+    createVideoGenTool({ workspaceDir }),
+    createVideoEditTool({ workspaceDir }),
+    createTtsGenTool({ workspaceDir }),
   ];
 
   const pluginTools = resolvePluginTools({

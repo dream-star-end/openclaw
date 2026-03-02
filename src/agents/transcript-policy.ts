@@ -95,10 +95,12 @@ export function resolveTranscriptPolicy(params: {
     modelId.toLowerCase().includes("gemini");
   const isCopilotClaude = provider === "github-copilot" && modelId.toLowerCase().includes("claude");
 
-  // GitHub Copilot's Claude endpoints can reject persisted `thinking` blocks with
-  // non-binary/non-base64 signatures (e.g. thinkingSignature: "reasoning_text").
-  // Drop these blocks at send-time to keep sessions usable.
-  const dropThinkingBlocks = isCopilotClaude;
+  // Claude API requires thinking/redacted_thinking blocks in the latest assistant
+  // message to be byte-for-byte identical to the original response. Session
+  // serialization/deserialization can subtly alter block structure (field ordering,
+  // extra metadata). Drop all thinking blocks from history at send-time to avoid
+  // "cannot be modified" rejections across Anthropic-compatible providers.
+  const dropThinkingBlocks = isAnthropic || isCopilotClaude;
 
   const needsNonImageSanitize = isGoogle || isAnthropic || isMistral || isOpenRouterGemini;
 

@@ -984,9 +984,10 @@ export async function runEmbeddedAttempt(
         activeSession.agent.streamFn = cacheTrace.wrapStreamFn(activeSession.agent.streamFn);
       }
 
-      // Copilot/Claude can reject persisted `thinking` blocks (e.g. thinkingSignature:"reasoning_text")
-      // on *any* follow-up provider call (including tool continuations). Wrap the stream function
-      // so every outbound request sees sanitized messages.
+      // Claude API rejects persisted thinking/redacted_thinking blocks whose content
+      // differs from the original response. Session serialization can subtly alter
+      // block structure, so strip them on *every* outbound request (including tool
+      // continuations) to avoid "cannot be modified" rejections.
       if (transcriptPolicy.dropThinkingBlocks) {
         const inner = activeSession.agent.streamFn;
         activeSession.agent.streamFn = (model, context, options) => {
