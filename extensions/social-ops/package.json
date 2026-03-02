@@ -1,0 +1,22 @@
+{
+  "name": "@openclaw/social-ops",
+  "version": "2026.2.25",
+  "description": "OpenClaw social media operations plugin - multi-platform publishing, monitoring, and engagement",
+  "type": "module",
+  "dependencies": {
+    "@sinclair/typebox": "0.34.48"
+  },
+  "devDependencies": {
+    "openclaw": "workspace:*"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ],
+    "install": {
+      "npmSpec": "@openclaw/social-ops",
+      "localPath": "extensions/social-ops",
+      "defaultChoice": "local"
+    }
+  }
+}
