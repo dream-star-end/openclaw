@@ -254,3 +254,13 @@
   - `node --import tsx scripts/release-check.ts`
   - `pnpm release:check`
   - `pnpm test:install:smoke` or `OPENCLAW_INSTALL_SMOKE_SKIP_NONROOT=1 pnpm test:install:smoke` for non-root smoke path.
+
+## Cursor Cloud specific instructions
+
+- **Node/pnpm are pre-installed** (Node 22+, pnpm 10.23.0). The update script runs `pnpm install` and `pnpm ui:build` on startup.
+- **Gateway dev server**: `OPENCLAW_SKIP_CHANNELS=1 node scripts/run-node.mjs --dev gateway --port 18789 --force`. The `--dev` flag isolates state under `~/.openclaw-dev/`. The `--port 18789` overrides the dev default of 19001. When using the CLI against a dev gateway on a non-default port, set `OPENCLAW_GATEWAY_PORT=18789`.
+- **Tests**: use `OPENCLAW_TEST_PROFILE=low OPENCLAW_TEST_SERIAL_GATEWAY=1 pnpm test` to avoid memory pressure in constrained VMs. See `AGENTS.md` "Testing Guidelines" section and `docs/testing.md` for full test matrix.
+- **Lint/format/typecheck**: `pnpm check` runs oxfmt, tsgo, and oxlint in sequence. See `AGENTS.md` "Build, Test, and Development Commands" for individual commands.
+- **Build**: `pnpm build` compiles TypeScript to `dist/`. `pnpm ui:build` builds the web Control UI to `dist/control-ui/`.
+- **No external services required**: the gateway uses embedded SQLite and file-based storage under `~/.openclaw/` (or `~/.openclaw-dev/` with `--dev`). No Docker, databases, or external APIs are needed for build/lint/test.
+- **macOS/iOS/Android apps** are not buildable on Linux cloud VMs. Only the CLI, gateway, and web UI are in scope.
