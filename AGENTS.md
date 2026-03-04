@@ -254,3 +254,32 @@
   - `node --import tsx scripts/release-check.ts`
   - `pnpm release:check`
   - `pnpm test:install:smoke` or `OPENCLAW_INSTALL_SMOKE_SKIP_NONROOT=1 pnpm test:install:smoke` for non-root smoke path.
+
+## Cursor Cloud specific instructions
+
+### Services overview
+
+OpenClaw is a multi-channel AI gateway. The core service is the **gateway** (WebSocket server on port 18789) with a bundled **Control UI** (Lit/Vite web dashboard). No external databases are needed (embedded SQLite). Messaging channels (WhatsApp, Telegram, Discord, etc.) are optional and require respective API tokens.
+
+### Quick reference
+
+| Task                      | Command                                                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Install deps              | `pnpm install`                                                                                         |
+| Install UI deps           | `pnpm ui:install`                                                                                      |
+| Lint + format + typecheck | `pnpm check`                                                                                           |
+| Unit tests                | `pnpm test` (or with low memory: `OPENCLAW_TEST_PROFILE=low OPENCLAW_TEST_SERIAL_GATEWAY=1 pnpm test`) |
+| Build                     | `pnpm build`                                                                                           |
+| Build UI                  | `pnpm ui:build`                                                                                        |
+| Run gateway (dev)         | `pnpm gateway:dev` (skips channels, uses `--dev` profile with `~/.openclaw-dev/` config)               |
+| Run CLI (dev)             | `pnpm openclaw <subcommand>`                                                                           |
+| CLI version               | `pnpm openclaw --version`                                                                              |
+
+### Non-obvious caveats
+
+- **Bun is recommended** for TS execution in dev but not strictly required; the environment uses `node scripts/run-node.mjs` as the dev entry point. Install Bun with `curl -fsSL https://bun.sh/install | bash` and add `$HOME/.bun/bin` to `PATH`.
+- **`@discordjs/opus` build warning** is safe to ignore (optional dependency); it appears during `pnpm install` because `pnpm.onlyBuiltDependencies` does not include it.
+- **Gateway dev mode** (`pnpm gateway:dev`) uses env vars `OPENCLAW_SKIP_CHANNELS=1 CLAWDBOT_SKIP_CHANNELS=1` to skip channel initialization, which is useful when no messaging tokens are configured.
+- **Gateway auth token** is auto-generated on first run and stored in the dev config at `~/.openclaw-dev/openclaw.json`. The Control UI at `http://127.0.0.1:18789` will show "unauthorized" until the token is provided in the UI settings. Use `pnpm openclaw --dev dashboard --no-open` to get a tokenized URL.
+- **Test memory pressure**: on constrained environments, use the low-profile test flags documented in `AGENTS.md` Testing Guidelines section.
+- **UI must be built separately** via `pnpm ui:build` (or `pnpm ui:install` first if `ui/node_modules` is missing). The main `pnpm build` does NOT run `pnpm ui:build`; however `pnpm prepack` does both.
