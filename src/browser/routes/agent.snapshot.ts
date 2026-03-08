@@ -91,6 +91,7 @@ export function registerBrowserAgentSnapshotRoutes(
     const body = readBody(req);
     const url = toStringOrEmpty(body.url);
     const targetId = toStringOrEmpty(body.targetId) || undefined;
+    const timeoutMs = toNumber(body.timeoutMs) ?? undefined;
     if (!url) {
       return jsonError(res, 400, "url is required");
     }
@@ -105,6 +106,7 @@ export function registerBrowserAgentSnapshotRoutes(
           cdpUrl,
           targetId: tab.targetId,
           url,
+          timeoutMs,
           ...withBrowserNavigationPolicy(ctx.state().resolved.ssrfPolicy),
         });
         const currentTargetId = await resolveTargetIdAfterNavigate({

@@ -814,6 +814,23 @@ export async function runEmbeddedAttempt(
         cfg: params.config,
       });
 
+      // Resolve compaction model override if configured
+      const compactionModelSpec = params.config?.agents?.defaults?.compaction?.model;
+      let compactionModel: typeof params.model | undefined;
+      if (compactionModelSpec && typeof compactionModelSpec === "string") {
+        const slashIdx = compactionModelSpec.indexOf("/");
+        if (slashIdx > 0) {
+          const cProvider = compactionModelSpec.slice(0, slashIdx);
+          const cModelId = compactionModelSpec.slice(slashIdx + 1);
+          const found = params.modelRegistry.find(cProvider, cModelId) as
+            | typeof params.model
+            | null;
+          if (found) {
+            compactionModel = found;
+          }
+        }
+      }
+
       // Sets compaction/pruning runtime state and returns extension factories
       // that must be passed to the resource loader for the safeguard to be active.
       const extensionFactories = buildEmbeddedExtensionFactories({
@@ -822,6 +839,7 @@ export async function runEmbeddedAttempt(
         provider: params.provider,
         modelId: params.modelId,
         model: params.model,
+        compactionModel,
       });
       // Only create an explicit resource loader when there are extension factories
       // to register; otherwise let createAgentSession use its built-in default.

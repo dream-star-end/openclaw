@@ -579,6 +579,24 @@ export async function dispatchReplyFromConfig(params: {
   } catch (err) {
     recordProcessed("error", { error: String(err) });
     markIdle("message_error");
+
+    // Surface the error to the user via the dispatcher so the messaging
+    // channel shows a visible failure instead of silently dropping the message.
+    if (!params.replyOptions?.isHeartbeat) {
+      const counts = dispatcher.getQueuedCounts();
+      if (counts.final === 0) {
+        try {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const trimmed = errMsg.replace(/\.\s*$/, "");
+          dispatcher.sendFinalReply({
+            text: `⚠️ Failed to process message: ${trimmed}`,
+          });
+        } catch {
+          // Best effort — don't mask the original error
+        }
+      }
+    }
+
     throw err;
   }
 }

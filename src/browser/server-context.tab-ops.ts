@@ -29,6 +29,7 @@ type TabOpsDeps = {
 type ProfileTabOps = {
   listTabs: () => Promise<BrowserTab[]>;
   openTab: (url: string) => Promise<BrowserTab>;
+  enforceManagedTabLimit: (keepTargetId: string) => Promise<void>;
 };
 
 /**
@@ -59,18 +60,22 @@ export function createProfileTabOps({
   getProfileState,
 }: TabOpsDeps): ProfileTabOps {
   const listTabs = async (): Promise<BrowserTab[]> => {
+    let tabs: BrowserTab[];
+
     // For remote profiles, use Playwright's persistent connection to avoid ephemeral sessions
     if (!profile.cdpIsLoopback) {
       const mod = await getPwAiModule({ mode: "strict" });
       const listPagesViaPlaywright = (mod as Partial<PwAiModule> | null)?.listPagesViaPlaywright;
       if (typeof listPagesViaPlaywright === "function") {
         const pages = await listPagesViaPlaywright({ cdpUrl: profile.cdpUrl });
-        return pages.map((p) => ({
+        tabs = pages.map((p) => ({
           targetId: p.targetId,
           title: p.title,
           url: p.url,
           type: p.type,
         }));
+        triggerManagedTabLimitFromList(tabs);
+        return tabs;
       }
     }
 
@@ -83,7 +88,7 @@ export function createProfileTabOps({
         type?: string;
       }>
     >(appendCdpPath(profile.cdpUrl, "/json/list"));
-    return raw
+    tabs = raw
       .map((t) => ({
         targetId: t.id ?? "",
         title: t.title ?? "",
@@ -92,6 +97,9 @@ export function createProfileTabOps({
         type: t.type,
       }))
       .filter((t) => Boolean(t.targetId));
+
+    triggerManagedTabLimitFromList(tabs);
+    return tabs;
   };
 
   const enforceManagedTabLimit = async (keepTargetId: string): Promise<void> => {
@@ -125,6 +133,32 @@ export function createProfileTabOps({
     void enforceManagedTabLimit(keepTargetId).catch(() => {
       // best-effort cleanup only
     });
+  };
+
+  // Piggyback on an already-fetched tab list to avoid a second /json/list round-trip
+  const triggerManagedTabLimitFromList = (tabs: BrowserTab[]): void => {
+    if (
+      profile.driver !== "openclaw" ||
+      !profile.cdpIsLoopback ||
+      state().resolved.attachOnly ||
+      !getProfileState().running
+    ) {
+      return;
+    }
+
+    const pageTabs = tabs.filter((tab) => (tab.type ?? "page") === "page");
+    if (pageTabs.length <= MANAGED_BROWSER_PAGE_TAB_LIMIT) {
+      return;
+    }
+
+    const lastTargetId = getProfileState().lastTargetId ?? "";
+    const candidates = pageTabs.filter((tab) => tab.targetId !== lastTargetId);
+    const excessCount = pageTabs.length - MANAGED_BROWSER_PAGE_TAB_LIMIT;
+    for (const tab of candidates.slice(0, excessCount)) {
+      void fetchOk(appendCdpPath(profile.cdpUrl, `/json/close/${tab.targetId}`)).catch(() => {
+        // best-effort cleanup only
+      });
+    }
   };
 
   const openTab = async (url: string): Promise<BrowserTab> => {
@@ -217,5 +251,6 @@ export function createProfileTabOps({
   return {
     listTabs,
     openTab,
+    enforceManagedTabLimit,
   };
 }

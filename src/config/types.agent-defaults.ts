@@ -132,6 +132,11 @@ export type AgentDefaultsConfig = {
   models?: Record<string, AgentModelEntryConfig>;
   /** Agent working directory (preferred). Used as the default cwd for agent runs. */
   workspace?: string;
+  /**
+   * Shared workspace directory whose bootstrap files (AGENTS.md, USER.md, etc.)
+   * are loaded as defaults. Per-agent workspace files with the same name take priority.
+   */
+  sharedWorkspace?: string;
   /** Optional repository root for system prompt runtime line (overrides auto-detect). */
   repoRoot?: string;
   /** Skip bootstrap (BOOTSTRAP.md creation, etc.) for pre-configured deployments. */
@@ -277,6 +282,21 @@ export type AgentDefaultsConfig = {
   };
   /** Optional sandbox settings for non-main sessions. */
   sandbox?: AgentSandboxConfig;
+  /** Forward agent activity events to a messaging channel for real-time observability. */
+  activityMonitor?: {
+    /** Enable the activity monitor (default: false). */
+    enabled?: boolean;
+    /** Target channel id (e.g. "telegram", "feishu"). */
+    channel?: string;
+    /** Target chat/group id within the channel. */
+    to?: string;
+    /** Optional account id for multi-account channels. */
+    accountId?: string;
+    /** Batch window in seconds before flushing (default: 30). */
+    throttleSeconds?: number;
+    /** Event streams to forward (default: ["lifecycle","tool","error"]). */
+    events?: string[];
+  };
 };
 
 export type AgentCompactionMode = "default" | "safeguard";
@@ -285,6 +305,12 @@ export type AgentCompactionIdentifierPolicy = "strict" | "off" | "custom";
 export type AgentCompactionConfig = {
   /** Compaction summarization mode. */
   mode?: AgentCompactionMode;
+  /**
+   * Model override for compaction summarization, as "provider/modelId".
+   * When set, compaction uses this (typically cheaper) model instead of the session's
+   * primary model. The provider must have a valid API key configured.
+   */
+  model?: string;
   /** Pi reserve tokens target before floor enforcement. */
   reserveTokens?: number;
   /** Pi keepRecentTokens budget used for cut-point selection. */

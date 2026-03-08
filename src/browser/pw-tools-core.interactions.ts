@@ -43,7 +43,7 @@ export async function clickViaPlaywright(opts: {
   restoreRoleRefsForTarget({ cdpUrl: opts.cdpUrl, targetId: opts.targetId, page });
   const ref = requireRef(opts.ref);
   const locator = refLocator(page, ref);
-  const timeout = Math.max(500, Math.min(60_000, Math.floor(opts.timeoutMs ?? 8000)));
+  const timeout = Math.max(500, Math.min(120_000, Math.floor(opts.timeoutMs ?? 8000)));
   try {
     if (opts.doubleClick) {
       await locator.dblclick({
@@ -75,7 +75,7 @@ export async function hoverViaPlaywright(opts: {
   restoreRoleRefsForTarget({ cdpUrl: opts.cdpUrl, targetId: opts.targetId, page });
   try {
     await refLocator(page, ref).hover({
-      timeout: Math.max(500, Math.min(60_000, opts.timeoutMs ?? 8000)),
+      timeout: Math.max(500, Math.min(120_000, opts.timeoutMs ?? 8000)),
     });
   } catch (err) {
     throw toAIFriendlyError(err, ref);
@@ -99,7 +99,7 @@ export async function dragViaPlaywright(opts: {
   restoreRoleRefsForTarget({ cdpUrl: opts.cdpUrl, targetId: opts.targetId, page });
   try {
     await refLocator(page, startRef).dragTo(refLocator(page, endRef), {
-      timeout: Math.max(500, Math.min(60_000, opts.timeoutMs ?? 8000)),
+      timeout: Math.max(500, Math.min(120_000, opts.timeoutMs ?? 8000)),
     });
   } catch (err) {
     throw toAIFriendlyError(err, `${startRef} -> ${endRef}`);
@@ -122,7 +122,7 @@ export async function selectOptionViaPlaywright(opts: {
   restoreRoleRefsForTarget({ cdpUrl: opts.cdpUrl, targetId: opts.targetId, page });
   try {
     await refLocator(page, ref).selectOption(opts.values, {
-      timeout: Math.max(500, Math.min(60_000, opts.timeoutMs ?? 8000)),
+      timeout: Math.max(500, Math.min(120_000, opts.timeoutMs ?? 8000)),
     });
   } catch (err) {
     throw toAIFriendlyError(err, ref);
@@ -161,7 +161,7 @@ export async function typeViaPlaywright(opts: {
   restoreRoleRefsForTarget({ cdpUrl: opts.cdpUrl, targetId: opts.targetId, page });
   const ref = requireRef(opts.ref);
   const locator = refLocator(page, ref);
-  const timeout = Math.max(500, Math.min(60_000, opts.timeoutMs ?? 8000));
+  const timeout = Math.max(500, Math.min(120_000, opts.timeoutMs ?? 8000));
   try {
     if (opts.slowly) {
       await locator.click({ timeout });
@@ -186,7 +186,7 @@ export async function fillFormViaPlaywright(opts: {
   const page = await getPageForTargetId(opts);
   ensurePageState(page);
   restoreRoleRefsForTarget({ cdpUrl: opts.cdpUrl, targetId: opts.targetId, page });
-  const timeout = Math.max(500, Math.min(60_000, opts.timeoutMs ?? 8000));
+  const timeout = Math.max(500, Math.min(120_000, opts.timeoutMs ?? 8000));
   for (const field of opts.fields) {
     const ref = field.ref.trim();
     const type = (field.type || DEFAULT_FILL_FIELD_TYPE).trim() || DEFAULT_FILL_FIELD_TYPE;

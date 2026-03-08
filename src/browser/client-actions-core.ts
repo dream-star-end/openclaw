@@ -6,6 +6,31 @@ import type {
 import { buildProfileQuery, withBaseUrl } from "./client-actions-url.js";
 import { fetchBrowserJson } from "./client-fetch.js";
 
+/** Timeouts tuned per action type to balance reliability vs responsiveness. */
+const NAVIGATE_TIMEOUT_MS = 90_000;
+const QUICK_ACT_TIMEOUT_MS = 15_000;
+const SLOW_ACT_TIMEOUT_MS = 120_000;
+const SCREENSHOT_TIMEOUT_MS = 30_000;
+
+/** Actions that resolve near-instantly and shouldn't wait 20s on timeout. */
+const QUICK_ACT_KINDS = new Set([
+  "click",
+  "hover",
+  "press",
+  "scrollIntoView",
+  "select",
+  "close",
+  "resize",
+]);
+
+function resolveActTimeoutMs(req: BrowserActRequest): number {
+  const kind = req.kind;
+  if (QUICK_ACT_KINDS.has(kind)) {
+    return QUICK_ACT_TIMEOUT_MS;
+  }
+  return SLOW_ACT_TIMEOUT_MS;
+}
+
 export type BrowserFormField = {
   ref: string;
   type: string;
@@ -117,8 +142,12 @@ export async function browserNavigate(
   return await fetchBrowserJson<BrowserActionTabResult>(withBaseUrl(baseUrl, `/navigate${q}`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url: opts.url, targetId: opts.targetId }),
-    timeoutMs: 20000,
+    body: JSON.stringify({
+      url: opts.url,
+      targetId: opts.targetId,
+      timeoutMs: NAVIGATE_TIMEOUT_MS,
+    }),
+    timeoutMs: NAVIGATE_TIMEOUT_MS,
   });
 }
 
@@ -228,7 +257,7 @@ export async function browserAct(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req),
-    timeoutMs: 20000,
+    timeoutMs: resolveActTimeoutMs(req),
   });
 }
 
@@ -254,6 +283,6 @@ export async function browserScreenshotAction(
       element: opts.element,
       type: opts.type,
     }),
-    timeoutMs: 20000,
+    timeoutMs: SCREENSHOT_TIMEOUT_MS,
   });
 }

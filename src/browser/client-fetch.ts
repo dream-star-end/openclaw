@@ -6,6 +6,7 @@ import { resolveBrowserControlAuth } from "./control-auth.js";
 import {
   createBrowserControlContext,
   startBrowserControlServiceFromConfig,
+  stopBrowserControlService,
 } from "./control-service.js";
 import { createBrowserRouteDispatcher } from "./routes/dispatcher.js";
 
@@ -98,32 +99,86 @@ function withLoopbackBrowserAuth(
   });
 }
 
+let lastBrowserRestartAttempt = 0;
+const BROWSER_RESTART_COOLDOWN_MS = 60_000;
+
+type BrowserErrorCategory = "timeout" | "connection" | "service" | "unknown";
+
+function classifyBrowserError(err: unknown): BrowserErrorCategory {
+  const msg = String(err).toLowerCase();
+  if (
+    msg.includes("timed out") ||
+    msg.includes("timeout") ||
+    msg.includes("aborted") ||
+    msg.includes("abort") ||
+    msg.includes("aborterror")
+  ) {
+    return "timeout";
+  }
+  if (
+    msg.includes("econnrefused") ||
+    msg.includes("econnreset") ||
+    msg.includes("socket hang up") ||
+    msg.includes("fetch failed")
+  ) {
+    return "connection";
+  }
+  if (msg.includes("target closed") || msg.includes("page crashed") || msg.includes("404:")) {
+    return "service";
+  }
+  return "unknown";
+}
+
 function enhanceBrowserFetchError(url: string, err: unknown, timeoutMs: number): Error {
-  const isLocal = !isAbsoluteHttp(url);
-  // Human-facing hint for logs/diagnostics.
+  const isLocal = !isAbsoluteHttp(url) || isLoopbackHttpUrl(url);
   const operatorHint = isLocal
     ? `Restart the OpenClaw gateway (OpenClaw.app menubar, or \`${formatCliCommand("openclaw gateway")}\`).`
     : "If this is a sandboxed session, ensure the sandbox browser is running.";
-  // Model-facing suffix: explicitly tell the LLM NOT to retry.
-  // Without this, models see "try again" and enter an infinite tool-call loop.
-  const modelHint =
-    "Do NOT retry the browser tool — it will keep failing. " +
-    "Use an alternative approach or inform the user that the browser is currently unavailable.";
+
+  const category = classifyBrowserError(err);
   const msg = String(err);
-  const msgLower = msg.toLowerCase();
-  const looksLikeTimeout =
-    msgLower.includes("timed out") ||
-    msgLower.includes("timeout") ||
-    msgLower.includes("aborted") ||
-    msgLower.includes("abort") ||
-    msgLower.includes("aborterror");
-  if (looksLikeTimeout) {
+
+  // Category-specific model hints so LLM can make smarter recovery decisions.
+  const modelHints: Record<BrowserErrorCategory, string> = {
+    timeout:
+      "The browser operation timed out. " +
+      "If you were taking a snapshot, try action=snapshot with a simpler scope (e.g. selector or interactive=true). " +
+      "Do NOT retry the exact same call.",
+    connection:
+      "Do NOT retry the browser tool — the browser service is unreachable and will keep failing. " +
+      "Use an alternative approach or inform the user that the browser is currently unavailable.",
+    service:
+      "The page or tab may have navigated away or crashed. " +
+      "Try action=snapshot first to see the current page state, then re-attempt your action.",
+    unknown:
+      "Do NOT retry the browser tool — it will keep failing. " +
+      "Use an alternative approach or inform the user that the browser is currently unavailable.",
+  };
+  const modelHint = modelHints[category];
+
+  // Attempt auto-restart for local timeouts. Background it so we don't block the throwing error path.
+  if (isLocal && category === "timeout") {
+    const now = Date.now();
+    if (now - lastBrowserRestartAttempt > BROWSER_RESTART_COOLDOWN_MS) {
+      lastBrowserRestartAttempt = now;
+      void (async () => {
+        try {
+          await stopBrowserControlService();
+          await startBrowserControlServiceFromConfig();
+        } catch {
+          // Ignore restart failures in background
+        }
+      })();
+    }
+  }
+
+  if (category === "timeout") {
     return new Error(
       `Can't reach the OpenClaw browser control service (timed out after ${timeoutMs}ms). ${operatorHint} ${modelHint}`,
     );
   }
   return new Error(
-    `Can't reach the OpenClaw browser control service. ${operatorHint} ${modelHint} (${msg})`,
+    `Can't reach the OpenClaw browser control service [${category}]. ${operatorHint} ${modelHint} (${msg})`,
   );
 }
 

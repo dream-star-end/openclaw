@@ -28,6 +28,7 @@ import {
 } from "../fallback-state.js";
 import type { OriginatingChannelType, TemplateContext } from "../templating.js";
 import { resolveResponseUsageMode, type VerboseLevel } from "../thinking.js";
+import { isSilentReplyText, SILENT_REPLY_TOKEN } from "../tokens.js";
 import type { GetReplyOptions, ReplyPayload } from "../types.js";
 import { runAgentTurnWithFallback } from "./agent-runner-execution.js";
 import {
@@ -368,6 +369,9 @@ export async function runReplyAgent(params: {
         `Role ordering conflict (${reason}). Restarting session ${sessionKey} -> ${nextSessionId}.`,
       cleanupTranscripts: true,
     });
+  // Recovery: if the agent generates a response but post-processing fails,
+  // we still want to deliver the agent's response rather than dropping it.
+  let recoveredPayloads: ReplyPayload[] | undefined;
   try {
     const runStartedAt = Date.now();
     const runOutcome = await runAgentTurnWithFallback({
@@ -432,6 +436,13 @@ export async function runReplyAgent(params: {
     }
 
     const payloadArray = runResult.payloads ?? [];
+    // Stash raw payloads so the catch block can deliver them if post-processing fails.
+    recoveredPayloads = payloadArray.filter(
+      (p) =>
+        (p.text?.trim() && !isSilentReplyText(p.text, SILENT_REPLY_TOKEN)) ||
+        p.mediaUrl ||
+        p.mediaUrls?.length,
+    );
 
     if (blockReplyPipeline) {
       await blockReplyPipeline.flush({ force: true });
@@ -722,6 +733,18 @@ export async function runReplyAgent(params: {
       runFollowupTurn,
     );
   } catch (error) {
+    // If the agent already generated a response but post-processing failed,
+    // deliver the raw response instead of discarding it.
+    if (recoveredPayloads && recoveredPayloads.length > 0) {
+      defaultRuntime.error?.(
+        `Post-processing failed after agent generated response, delivering raw payloads: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return finalizeWithFollowup(
+        recoveredPayloads.length === 1 ? recoveredPayloads[0] : recoveredPayloads,
+        queueKey,
+        runFollowupTurn,
+      );
+    }
     // Keep the followup queue moving even when an unexpected exception escapes
     // the run path; the caller still receives the original error.
     finalizeWithFollowup(undefined, queueKey, runFollowupTurn);

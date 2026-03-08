@@ -66,9 +66,9 @@ function expectSubagentAllowedBootstrapNames(files: WorkspaceBootstrapFile[]) {
   expect(names).toContain("SOUL.md");
   expect(names).toContain("IDENTITY.md");
   expect(names).toContain("USER.md");
+  expect(names).toContain("MEMORY.md");
   expect(names).not.toContain("HEARTBEAT.md");
   expect(names).not.toContain("BOOTSTRAP.md");
-  expect(names).not.toContain("MEMORY.md");
 }
 
 describe("ensureAgentWorkspace", () => {
@@ -220,6 +220,85 @@ describe("loadWorkspaceBootstrapFiles", () => {
     } finally {
       await fs.rm(rootDir, { recursive: true, force: true });
     }
+  });
+
+  describe("sharedWorkspace support", () => {
+    it("falls back to shared workspace files when per-agent file is missing", async () => {
+      const agentDir = await makeTempWorkspace("openclaw-agent-");
+      const sharedDir = await makeTempWorkspace("openclaw-shared-");
+      await writeWorkspaceFile({ dir: sharedDir, name: "AGENTS.md", content: "shared agents" });
+
+      const files = await loadWorkspaceBootstrapFiles(agentDir, sharedDir);
+      const agents = files.find((f) => f.name === DEFAULT_AGENTS_FILENAME);
+      expect(agents?.missing).toBe(false);
+      expect(agents?.content).toBe("shared agents");
+      expect(agents?.path).toContain(sharedDir);
+    });
+
+    it("concatenates shared + per-agent when both exist", async () => {
+      const agentDir = await makeTempWorkspace("openclaw-agent-");
+      const sharedDir = await makeTempWorkspace("openclaw-shared-");
+      await writeWorkspaceFile({ dir: sharedDir, name: "AGENTS.md", content: "shared agents" });
+      await writeWorkspaceFile({ dir: agentDir, name: "AGENTS.md", content: "agent agents" });
+
+      const files = await loadWorkspaceBootstrapFiles(agentDir, sharedDir);
+      const agents = files.find((f) => f.name === DEFAULT_AGENTS_FILENAME);
+      expect(agents?.missing).toBe(false);
+      expect(agents?.content).toBe("shared agents\n\n---\n\nagent agents");
+      expect(agents?.path).toContain(agentDir);
+    });
+
+    it("shared workspace does not provide BOOTSTRAP.md or MEMORY.md", async () => {
+      const agentDir = await makeTempWorkspace("openclaw-agent-");
+      const sharedDir = await makeTempWorkspace("openclaw-shared-");
+      await writeWorkspaceFile({
+        dir: sharedDir,
+        name: "BOOTSTRAP.md",
+        content: "shared bootstrap",
+      });
+      await writeWorkspaceFile({ dir: sharedDir, name: "MEMORY.md", content: "shared memory" });
+
+      const files = await loadWorkspaceBootstrapFiles(agentDir, sharedDir);
+      const bootstrap = files.find((f) => f.name === DEFAULT_BOOTSTRAP_FILENAME);
+      expect(bootstrap?.missing).toBe(true);
+      const memory = files.find((f) => f.name === DEFAULT_MEMORY_FILENAME);
+      expect(memory).toBeUndefined();
+    });
+
+    it("supports multiple shareable files from shared workspace", async () => {
+      const agentDir = await makeTempWorkspace("openclaw-agent-");
+      const sharedDir = await makeTempWorkspace("openclaw-shared-");
+      await writeWorkspaceFile({ dir: sharedDir, name: "AGENTS.md", content: "shared agents" });
+      await writeWorkspaceFile({ dir: sharedDir, name: "USER.md", content: "shared user" });
+      await writeWorkspaceFile({ dir: sharedDir, name: "TOOLS.md", content: "shared tools" });
+      await writeWorkspaceFile({ dir: agentDir, name: "TOOLS.md", content: "agent tools" });
+
+      const files = await loadWorkspaceBootstrapFiles(agentDir, sharedDir);
+      const agents = files.find((f) => f.name === DEFAULT_AGENTS_FILENAME);
+      expect(agents?.content).toBe("shared agents");
+      const user = files.find((f) => f.name === DEFAULT_USER_FILENAME);
+      expect(user?.content).toBe("shared user");
+      const tools = files.find((f) => f.name === DEFAULT_TOOLS_FILENAME);
+      expect(tools?.content).toBe("shared tools\n\n---\n\nagent tools");
+    });
+
+    it("works normally when sharedDir is undefined", async () => {
+      const agentDir = await makeTempWorkspace("openclaw-agent-");
+      await writeWorkspaceFile({ dir: agentDir, name: "AGENTS.md", content: "agent only" });
+
+      const files = await loadWorkspaceBootstrapFiles(agentDir, undefined);
+      const agents = files.find((f) => f.name === DEFAULT_AGENTS_FILENAME);
+      expect(agents?.content).toBe("agent only");
+    });
+
+    it("marks file as missing when absent from both workspaces", async () => {
+      const agentDir = await makeTempWorkspace("openclaw-agent-");
+      const sharedDir = await makeTempWorkspace("openclaw-shared-");
+
+      const files = await loadWorkspaceBootstrapFiles(agentDir, sharedDir);
+      const identity = files.find((f) => f.name === DEFAULT_IDENTITY_FILENAME);
+      expect(identity?.missing).toBe(true);
+    });
   });
 });
 

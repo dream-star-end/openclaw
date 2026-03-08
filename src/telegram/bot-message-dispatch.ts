@@ -444,6 +444,7 @@ export const dispatchTelegramMessage = async ({
   });
 
   let queuedFinal = false;
+  const toolsExecuted: string[] = [];
 
   if (statusReactionController) {
     void statusReactionController.setThinking();
@@ -620,11 +621,14 @@ export const dispatchTelegramMessage = async ({
               splitReasoningOnNextStream = reasoningLane.hasStreamedMessage;
             }
           : undefined,
-        onToolStart: statusReactionController
-          ? async (payload) => {
-              await statusReactionController.setTool(payload.name);
-            }
-          : undefined,
+        onToolStart: async (payload) => {
+          if (payload.name) {
+            toolsExecuted.push(payload.name);
+          }
+          if (statusReactionController && payload.name) {
+            await statusReactionController.setTool(payload.name);
+          }
+        },
         onModelSelected,
       },
     }));
@@ -682,8 +686,12 @@ export const dispatchTelegramMessage = async ({
     !deliverySummary.delivered &&
     (deliverySummary.skippedNonSilent > 0 || deliverySummary.failedNonSilent > 0)
   ) {
+    const fallbackText =
+      toolsExecuted.length > 0
+        ? `Task executed (${[...new Set(toolsExecuted)].join(", ")}) but no summary was generated. Please try again.`
+        : EMPTY_RESPONSE_FALLBACK;
     const result = await deliverReplies({
-      replies: [{ text: EMPTY_RESPONSE_FALLBACK }],
+      replies: [{ text: fallbackText }],
       ...deliveryBaseOptions,
     });
     sentFallback = result.delivered;

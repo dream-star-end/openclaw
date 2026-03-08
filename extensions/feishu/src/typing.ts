@@ -8,6 +8,9 @@ import { getFeishuRuntime } from "./runtime.js";
 // Full list: https://github.com/go-lark/lark/blob/main/emoji.go
 const TYPING_EMOJI = "Typing"; // Typing indicator emoji
 
+const typingDebounceCache = new Map<string, number>();
+const TYPING_DEBOUNCE_MS = 4000;
+
 /**
  * Feishu API error codes that indicate the caller should back off.
  * These must propagate to the typing circuit breaker so the keepalive loop
@@ -107,6 +110,14 @@ export async function addTypingIndicator(params: {
   runtime?: RuntimeEnv;
 }): Promise<TypingIndicatorState> {
   const { cfg, messageId, accountId, runtime } = params;
+
+  const now = Date.now();
+  const lastTime = typingDebounceCache.get(messageId) ?? 0;
+  if (now - lastTime < TYPING_DEBOUNCE_MS) {
+    return { messageId, reactionId: null };
+  }
+  typingDebounceCache.set(messageId, now);
+
   const account = resolveFeishuAccount({ cfg, accountId });
   if (!account.configured) {
     return { messageId, reactionId: null };
@@ -164,6 +175,10 @@ export async function removeTypingIndicator(params: {
   runtime?: RuntimeEnv;
 }): Promise<void> {
   const { cfg, state, accountId, runtime } = params;
+
+  // Cleanup debounce cache
+  typingDebounceCache.delete(state.messageId);
+
   if (!state.reactionId) {
     return;
   }

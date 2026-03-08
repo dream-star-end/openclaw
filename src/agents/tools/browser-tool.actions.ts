@@ -3,8 +3,46 @@ import { browserAct, browserConsoleMessages } from "../../browser/client-actions
 import { browserSnapshot, browserTabs } from "../../browser/client.js";
 import { DEFAULT_AI_SNAPSHOT_MAX_CHARS } from "../../browser/constants.js";
 import { loadConfig } from "../../config/config.js";
+import { createSubsystemLogger } from "../../logging/subsystem.js";
 import { wrapExternalContent } from "../../security/external-content.js";
 import { imageResultFromFile, jsonResult } from "./common.js";
+
+const log = createSubsystemLogger("browser-tool");
+
+/** Detect transient browser errors that are worth retrying once. */
+function isTransientBrowserError(err: unknown): boolean {
+  const msg = String(err).toLowerCase();
+  return (
+    msg.includes("timed out") ||
+    msg.includes("timeout") ||
+    msg.includes("econnrefused") ||
+    msg.includes("econnreset") ||
+    msg.includes("socket hang up") ||
+    msg.includes("target closed") ||
+    msg.includes("page crashed")
+  );
+}
+
+const TRANSIENT_RETRY_DELAY_MS = 500;
+
+/**
+ * Hard limit on snapshot text output sent to the LLM.
+ * Prevents context flooding on very complex pages.
+ * This is a safety net beyond maxChars which limits server-side generation;
+ * this truncates the final wrapped output if it's still too large.
+ */
+const SNAPSHOT_OUTPUT_HARD_LIMIT_CHARS = 50_000;
+
+function truncateSnapshotOutput(text: string): { text: string; hardTruncated: boolean } {
+  if (text.length <= SNAPSHOT_OUTPUT_HARD_LIMIT_CHARS) {
+    return { text, hardTruncated: false };
+  }
+  const truncated = text.slice(0, SNAPSHOT_OUTPUT_HARD_LIMIT_CHARS);
+  const notice =
+    "\n\n[OUTPUT TRUNCATED — the page is very large. " +
+    'Use action=snapshot with selector="#specific-area" or interactive=true to narrow scope.]';
+  return { text: truncated + notice, hardTruncated: true };
+}
 
 type BrowserProxyRequest = (opts: {
   method: string;
@@ -133,12 +171,29 @@ export async function executeSnapshotAction(params: {
     typeof input.depth === "number" && Number.isFinite(input.depth) ? input.depth : undefined;
   const selector = typeof input.selector === "string" ? input.selector.trim() : undefined;
   const frame = typeof input.frame === "string" ? input.frame.trim() : undefined;
-  const snapshot = proxyRequest
-    ? ((await proxyRequest({
-        method: "GET",
-        path: "/snapshot",
-        profile,
-        query: {
+  let snapshot: Awaited<ReturnType<typeof browserSnapshot>>;
+  try {
+    snapshot = proxyRequest
+      ? ((await proxyRequest({
+          method: "GET",
+          path: "/snapshot",
+          profile,
+          query: {
+            format,
+            targetId,
+            limit,
+            ...(typeof resolvedMaxChars === "number" ? { maxChars: resolvedMaxChars } : {}),
+            refs,
+            interactive,
+            compact,
+            depth,
+            selector,
+            frame,
+            labels,
+            mode,
+          },
+        })) as Awaited<ReturnType<typeof browserSnapshot>>)
+      : await browserSnapshot(baseUrl, {
           format,
           targetId,
           limit,
@@ -151,23 +206,65 @@ export async function executeSnapshotAction(params: {
           frame,
           labels,
           mode,
-        },
-      })) as Awaited<ReturnType<typeof browserSnapshot>>)
-    : await browserSnapshot(baseUrl, {
-        format,
-        targetId,
-        limit,
-        ...(typeof resolvedMaxChars === "number" ? { maxChars: resolvedMaxChars } : {}),
-        refs,
-        interactive,
-        compact,
-        depth,
-        selector,
-        frame,
-        labels,
-        mode,
-        profile,
+          profile,
+        });
+  } catch (snapshotErr) {
+    // Degrade AI snapshots to lightweight ARIA on transient failures
+    if (format === "ai" && isTransientBrowserError(snapshotErr)) {
+      log.warn("AI snapshot failed, degrading to aria", {
+        error: snapshotErr instanceof Error ? snapshotErr.message : String(snapshotErr),
       });
+      await new Promise((r) => setTimeout(r, TRANSIENT_RETRY_DELAY_MS));
+      const fallback = proxyRequest
+        ? ((await proxyRequest({
+            method: "GET",
+            path: "/snapshot",
+            profile,
+            query: {
+              format: "aria",
+              targetId,
+              limit,
+              refs,
+              interactive,
+              compact,
+              depth,
+              selector,
+              frame,
+            },
+          })) as Awaited<ReturnType<typeof browserSnapshot>>)
+        : await browserSnapshot(baseUrl, {
+            format: "aria",
+            targetId,
+            limit,
+            refs,
+            interactive,
+            compact,
+            depth,
+            selector,
+            frame,
+            profile,
+          });
+      if (fallback.format === "aria") {
+        const wrapped = wrapBrowserExternalJson({
+          kind: "snapshot",
+          payload: fallback,
+        });
+        return {
+          content: [{ type: "text" as const, text: wrapped.wrappedText }],
+          details: {
+            ...wrapped.safeDetails,
+            format: "aria",
+            degraded: true,
+            degradedReason: "AI snapshot timed out, fell back to aria format",
+            targetId: fallback.targetId,
+            url: fallback.url,
+            nodeCount: fallback.nodes.length,
+          },
+        };
+      }
+    }
+    throw snapshotErr;
+  }
   if (snapshot.format === "ai") {
     const extractedText = snapshot.snapshot ?? "";
     const wrappedSnapshot = wrapExternalContent(extractedText, {
@@ -203,8 +300,12 @@ export async function executeSnapshotAction(params: {
         details: safeDetails,
       });
     }
+    const { text: outputText, hardTruncated } = truncateSnapshotOutput(wrappedSnapshot);
+    if (hardTruncated) {
+      safeDetails.truncated = true;
+    }
     return {
-      content: [{ type: "text" as const, text: wrappedSnapshot }],
+      content: [{ type: "text" as const, text: outputText }],
       details: safeDetails,
     };
   }
@@ -213,14 +314,18 @@ export async function executeSnapshotAction(params: {
       kind: "snapshot",
       payload: snapshot,
     });
+    const { text: ariaOutputText, hardTruncated: ariaHardTruncated } = truncateSnapshotOutput(
+      wrapped.wrappedText,
+    );
     return {
-      content: [{ type: "text" as const, text: wrapped.wrappedText }],
+      content: [{ type: "text" as const, text: ariaOutputText }],
       details: {
         ...wrapped.safeDetails,
         format: "aria",
         targetId: snapshot.targetId,
         url: snapshot.url,
         nodeCount: snapshot.nodes.length,
+        ...(ariaHardTruncated ? { truncated: true } : {}),
         externalContent: {
           untrusted: true,
           source: "browser",
@@ -289,35 +394,49 @@ export async function executeActAction(params: {
   proxyRequest: BrowserProxyRequest | null;
 }): Promise<AgentToolResult<unknown>> {
   const { request, baseUrl, profile, proxyRequest } = params;
-  try {
-    const result = proxyRequest
+
+  const doAct = async (req: Parameters<typeof browserAct>[1]) => {
+    return proxyRequest
       ? await proxyRequest({
           method: "POST",
           path: "/act",
           profile,
-          body: request,
+          body: req,
         })
-      : await browserAct(baseUrl, request, {
-          profile,
-        });
+      : await browserAct(baseUrl, req, { profile });
+  };
+
+  try {
+    const result = await doAct(request);
     return jsonResult(result);
   } catch (err) {
+    // Auto-retry once for transient errors (timeout, connection reset, etc.)
+    if (isTransientBrowserError(err) && !isChromeStaleTargetError(profile, err)) {
+      log.warn("browser act transient retry", {
+        kind: (request as { kind?: string }).kind,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      await new Promise((r) => setTimeout(r, TRANSIENT_RETRY_DELAY_MS));
+      try {
+        const retryResult = await doAct(request);
+        return jsonResult(retryResult);
+      } catch (retryErr) {
+        // If retry also fails with a transient error, fall through to stale-target / rethrow
+        if (!isChromeStaleTargetError(profile, retryErr)) {
+          throw retryErr;
+        }
+        // Let chrome stale-target handling below take over
+        throw retryErr;
+      }
+    }
+
     if (isChromeStaleTargetError(profile, err)) {
       const retryRequest = stripTargetIdFromActRequest(request);
       // Some Chrome relay targetIds can go stale between snapshots and actions.
       // Retry once without targetId to let relay use the currently attached tab.
       if (retryRequest) {
         try {
-          const retryResult = proxyRequest
-            ? await proxyRequest({
-                method: "POST",
-                path: "/act",
-                profile,
-                body: retryRequest,
-              })
-            : await browserAct(baseUrl, retryRequest, {
-                profile,
-              });
+          const retryResult = await doAct(retryRequest);
           return jsonResult(retryResult);
         } catch {
           // Fall through to explicit stale-target guidance.

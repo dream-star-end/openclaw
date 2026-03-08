@@ -96,7 +96,7 @@ export function resolveToolDisplay(params: {
 
 export function formatToolDetail(display: ToolDisplay): string | undefined {
   const detailRaw = display.detail ? redactToolDetail(display.detail) : undefined;
-  return formatToolDetailText(detailRaw, { prefixWithWith: true });
+  return formatToolDetailText(detailRaw);
 }
 
 export function formatToolSummary(display: ToolDisplay): string {

@@ -62,7 +62,7 @@ export async function snapshotAiViaPlaywright(opts: {
   }
 
   const result = await maybe._snapshotForAI({
-    timeout: Math.max(500, Math.min(60_000, Math.floor(opts.timeoutMs ?? 5000))),
+    timeout: Math.max(500, Math.min(120_000, Math.floor(opts.timeoutMs ?? 5000))),
     track: "response",
   });
   let snapshot = String(result?.full ?? "");
@@ -180,6 +180,16 @@ export async function navigateViaPlaywright(opts: {
     );
   };
 
+  const isTimeoutError = (err: unknown): boolean => {
+    const msg =
+      typeof err === "string"
+        ? err.toLowerCase()
+        : err instanceof Error
+          ? err.message.toLowerCase()
+          : "";
+    return msg.includes("timeout") && msg.includes("exceeded");
+  };
+
   const url = String(opts.url ?? "").trim();
   if (!url) {
     throw new Error("url is required");
@@ -188,25 +198,61 @@ export async function navigateViaPlaywright(opts: {
     url,
     ...withBrowserNavigationPolicy(opts.ssrfPolicy),
   });
-  const timeout = Math.max(1000, Math.min(120_000, opts.timeoutMs ?? 20_000));
+  const timeout = Math.max(1000, Math.min(120_000, opts.timeoutMs ?? 30_000));
   let page = await getPageForTargetId(opts);
   ensurePageState(page);
   try {
-    await page.goto(url, { timeout });
+    await page.goto(url, { timeout, waitUntil: "domcontentloaded" });
   } catch (err) {
-    if (!isRetryableNavigateError(err)) {
+    if (isRetryableNavigateError(err)) {
+      // Extension relays can briefly drop CDP during renderer swaps/navigation.
+      // Force a clean reconnect, then retry once on the refreshed page handle.
+      await forceDisconnectPlaywrightForTarget({
+        cdpUrl: opts.cdpUrl,
+        targetId: opts.targetId,
+        reason: "retry navigate after detached frame",
+      }).catch(() => {});
+      page = await getPageForTargetId(opts);
+      ensurePageState(page);
+      await page.goto(url, { timeout, waitUntil: "domcontentloaded" });
+    } else if (isTimeoutError(err)) {
+      // Check if navigation partially succeeded (URL changed even though load timed out).
+      const currentUrl = page.url();
+      if (currentUrl && currentUrl !== "about:blank" && currentUrl !== url) {
+        // Page navigated to a different URL (e.g. redirect), treat as partial success.
+        const finalUrl = currentUrl;
+        await assertBrowserNavigationResultAllowed({
+          url: finalUrl,
+          ...withBrowserNavigationPolicy(opts.ssrfPolicy),
+        });
+        return { url: finalUrl };
+      }
+      if (currentUrl === url) {
+        // URL matches — page is there but didn't finish loading; treat as success.
+        await assertBrowserNavigationResultAllowed({
+          url: currentUrl,
+          ...withBrowserNavigationPolicy(opts.ssrfPolicy),
+        });
+        return { url: currentUrl };
+      }
+      // URL didn't change at all — retry once with commit-only wait (fastest).
+      try {
+        await page.goto(url, { timeout: Math.min(timeout, 15_000), waitUntil: "commit" });
+      } catch {
+        // Even the retry failed; check URL one more time before giving up.
+        const retryUrl = page.url();
+        if (retryUrl && retryUrl !== "about:blank") {
+          await assertBrowserNavigationResultAllowed({
+            url: retryUrl,
+            ...withBrowserNavigationPolicy(opts.ssrfPolicy),
+          });
+          return { url: retryUrl };
+        }
+        throw err; // Re-throw original timeout error
+      }
+    } else {
       throw err;
     }
-    // Extension relays can briefly drop CDP during renderer swaps/navigation.
-    // Force a clean reconnect, then retry once on the refreshed page handle.
-    await forceDisconnectPlaywrightForTarget({
-      cdpUrl: opts.cdpUrl,
-      targetId: opts.targetId,
-      reason: "retry navigate after detached frame",
-    }).catch(() => {});
-    page = await getPageForTargetId(opts);
-    ensurePageState(page);
-    await page.goto(url, { timeout });
   }
   const finalUrl = page.url();
   await assertBrowserNavigationResultAllowed({

@@ -495,8 +495,45 @@ async function resolveMemoryBootstrapEntries(
   return deduped;
 }
 
-export async function loadWorkspaceBootstrapFiles(dir: string): Promise<WorkspaceBootstrapFile[]> {
+/**
+ * Standard bootstrap filenames that can be loaded from a shared workspace.
+ * MEMORY and BOOTSTRAP are per-agent only (never shared).
+ */
+const SHAREABLE_BOOTSTRAP_NAMES: ReadonlySet<string> = new Set([
+  DEFAULT_AGENTS_FILENAME,
+  DEFAULT_SOUL_FILENAME,
+  DEFAULT_TOOLS_FILENAME,
+  DEFAULT_IDENTITY_FILENAME,
+  DEFAULT_USER_FILENAME,
+  DEFAULT_HEARTBEAT_FILENAME,
+]);
+
+export async function loadWorkspaceBootstrapFiles(
+  dir: string,
+  sharedDir?: string,
+): Promise<WorkspaceBootstrapFile[]> {
   const resolvedDir = resolveUserPath(dir);
+
+  // Load shared workspace files first (if configured). Per-agent files override by name.
+  const sharedFilesByName = new Map<string, WorkspaceBootstrapFile>();
+  if (sharedDir) {
+    const resolvedSharedDir = resolveUserPath(sharedDir);
+    for (const name of SHAREABLE_BOOTSTRAP_NAMES) {
+      const filePath = path.join(resolvedSharedDir, name);
+      const loaded = await readWorkspaceFileWithGuards({
+        filePath,
+        workspaceDir: resolvedSharedDir,
+      });
+      if (loaded.ok) {
+        sharedFilesByName.set(name, {
+          name: name as WorkspaceBootstrapFileName,
+          path: filePath,
+          content: loaded.content,
+          missing: false,
+        });
+      }
+    }
+  }
 
   const entries: Array<{
     name: WorkspaceBootstrapFileName;
@@ -540,13 +577,24 @@ export async function loadWorkspaceBootstrapFiles(dir: string): Promise<Workspac
       filePath: entry.filePath,
       workspaceDir: resolvedDir,
     });
-    if (loaded.ok) {
+    const shared = sharedFilesByName.get(entry.name);
+    if (loaded.ok && shared) {
+      // Both exist: prepend shared content before per-agent content.
+      result.push({
+        name: entry.name,
+        path: entry.filePath,
+        content: `${shared.content}\n\n---\n\n${loaded.content}`,
+        missing: false,
+      });
+    } else if (loaded.ok) {
       result.push({
         name: entry.name,
         path: entry.filePath,
         content: loaded.content,
         missing: false,
       });
+    } else if (shared) {
+      result.push(shared);
     } else {
       result.push({ name: entry.name, path: entry.filePath, missing: true });
     }
@@ -560,6 +608,7 @@ const MINIMAL_BOOTSTRAP_ALLOWLIST = new Set([
   DEFAULT_SOUL_FILENAME,
   DEFAULT_IDENTITY_FILENAME,
   DEFAULT_USER_FILENAME,
+  DEFAULT_MEMORY_FILENAME,
 ]);
 
 export function filterBootstrapFilesForSession(

@@ -25,9 +25,9 @@ export type LoopDetectionResult =
     };
 
 export const TOOL_CALL_HISTORY_SIZE = 30;
-export const WARNING_THRESHOLD = 10;
-export const CRITICAL_THRESHOLD = 20;
-export const GLOBAL_CIRCUIT_BREAKER_THRESHOLD = 30;
+export const WARNING_THRESHOLD = 5;
+export const CRITICAL_THRESHOLD = 10;
+export const GLOBAL_CIRCUIT_BREAKER_THRESHOLD = 15;
 const DEFAULT_LOOP_DETECTION_CONFIG = {
   enabled: false,
   historySize: TOOL_CALL_HISTORY_SIZE,
@@ -486,7 +486,7 @@ export function detectToolCallLoop(
       level: "warning",
       detector: "generic_repeat",
       count: recentCount,
-      message: `WARNING: You have called ${toolName} ${recentCount} times with identical arguments. If this is not making progress, stop retrying and report the task as failed.`,
+      message: `WARNING: You have called ${toolName} ${recentCount} times with identical arguments. If this is not making progress, stop retrying IMMEDIATELY. Either change your arguments (e.g. read different lines, use a different tool), or use \`report_status\` to report the task as failed or ask the user for help.`,
       warningKey: `generic:${toolName}:${currentHash}`,
     };
   }

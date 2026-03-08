@@ -293,10 +293,19 @@ export function createFeishuReplyDispatcher(params: CreateFeishuReplyDispatcherP
         params.runtime.error?.(
           `feishu[${account.accountId}] ${info.kind} reply failed: ${String(error)}`,
         );
+        // Update streamText so the streaming card shows the error instead of "Thinking..."
+        if (!streamText) {
+          streamText = `⚠️ Reply delivery failed`;
+        }
         await closeStreaming();
         typingCallbacks.onIdle?.();
       },
       onIdle: async () => {
+        // If streaming was started but no content was produced (e.g. empty response),
+        // close the card with a fallback message instead of leaving "Thinking..." stale.
+        if (streaming?.isActive() && !streamText) {
+          streamText = "—";
+        }
         await closeStreaming();
         typingCallbacks.onIdle?.();
       },

@@ -56,9 +56,9 @@ export function createTelegramRunnerOptions(cfg: OpenClawConfig): RunOptions<unk
 
 const TELEGRAM_POLL_RESTART_POLICY = {
   initialMs: 2000,
-  maxMs: 30_000,
+  maxMs: 60_000,
   factor: 1.8,
-  jitter: 0.25,
+  jitter: 0.5,
 };
 
 type TelegramBot = ReturnType<typeof createTelegramBot>;

@@ -751,7 +751,7 @@ export async function createPageViaPlaywright(opts: {
       url: targetUrl,
       ...navigationPolicy,
     });
-    await page.goto(targetUrl, { timeout: 30_000 }).catch(() => {
+    await page.goto(targetUrl, { timeout: 30_000, waitUntil: "domcontentloaded" }).catch(() => {
       // Navigation might fail for some URLs, but page is still created
     });
     await assertBrowserNavigationResultAllowed({

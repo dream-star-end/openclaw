@@ -1,5 +1,6 @@
 import type { OAuthCredentials } from "@mariozechner/pi-ai";
 import { formatCliCommand } from "../cli/command-format.js";
+import { enqueueSystemEvent } from "../infra/system-events.js";
 
 const QWEN_OAUTH_BASE_URL = "https://chat.qwen.ai";
 const QWEN_OAUTH_TOKEN_ENDPOINT = `${QWEN_OAUTH_BASE_URL}/api/v1/oauth2/token`;
@@ -29,9 +30,10 @@ export async function refreshQwenPortalCredentials(
   if (!response.ok) {
     const text = await response.text();
     if (response.status === 400) {
-      throw new Error(
-        `Qwen OAuth refresh token expired or invalid. Re-authenticate with \`${formatCliCommand("openclaw models auth login --provider qwen-portal")}\`.`,
-      );
+      const msg = `Qwen OAuth refresh token expired or invalid. Re-authenticate with \`${formatCliCommand("openclaw models auth login --provider qwen-portal")}\`.`;
+      // Push error to the admin channel via system event
+      enqueueSystemEvent(msg, { sessionKey: "worldmonitor-analysis", contextKey: "qwen-oauth" });
+      throw new Error(msg);
     }
     throw new Error(`Qwen OAuth refresh failed: ${text || response.statusText}`);
   }

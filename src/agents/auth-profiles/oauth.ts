@@ -28,6 +28,37 @@ const resolveOAuthProvider = (provider: string): OAuthProvider | null =>
 /** Bearer-token auth modes that are interchangeable (oauth tokens and raw tokens). */
 const BEARER_AUTH_MODES = new Set(["oauth", "token"]);
 
+/** Refresh OAuth tokens 5 minutes before they expire to avoid mid-request failures. */
+const PROACTIVE_REFRESH_BUFFER_MS = 5 * 60 * 1000;
+
+function shouldProactivelyRefresh(expires: number): boolean {
+  const now = Date.now();
+  return now >= expires - PROACTIVE_REFRESH_BUFFER_MS && now < expires;
+}
+
+const pendingRefreshes = new Set<string>();
+
+function triggerBackgroundRefresh(profileId: string, agentDir?: string): void {
+  const key = `${profileId}:${agentDir ?? "main"}`;
+  if (pendingRefreshes.has(key)) {
+    return;
+  }
+  pendingRefreshes.add(key);
+  refreshOAuthTokenWithLock({ profileId, agentDir })
+    .then(() => {
+      log.info("proactive OAuth refresh succeeded", { profileId });
+    })
+    .catch((err) => {
+      log.warn("proactive OAuth refresh failed", {
+        profileId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    })
+    .finally(() => {
+      pendingRefreshes.delete(key);
+    });
+}
+
 const isCompatibleModeType = (mode: string | undefined, type: string | undefined): boolean => {
   if (!mode || !type) {
     return false;
@@ -217,6 +248,9 @@ async function tryResolveOAuthProfile(
   }
 
   if (Date.now() < cred.expires) {
+    if (shouldProactivelyRefresh(cred.expires)) {
+      triggerBackgroundRefresh(profileId, params.agentDir);
+    }
     return buildOAuthProfileResult({
       provider: cred.provider,
       credentials: cred,
@@ -361,6 +395,9 @@ export async function resolveApiKeyForProfile(
     }) ?? cred;
 
   if (Date.now() < oauthCred.expires) {
+    if (shouldProactivelyRefresh(oauthCred.expires)) {
+      triggerBackgroundRefresh(profileId, params.agentDir);
+    }
     return buildOAuthProfileResult({
       provider: oauthCred.provider,
       credentials: oauthCred,

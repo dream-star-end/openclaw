@@ -208,6 +208,12 @@ export function createFollowupRunner(params: {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         defaultRuntime.error?.(`Followup agent failed before reply: ${message}`);
+        try {
+          const trimmed = message.replace(/\.\s*$/, "");
+          await sendFollowupPayloads([{ text: `⚠️ Follow-up failed: ${trimmed}` }], queued);
+        } catch {
+          // Best effort — don't mask the original error
+        }
         return;
       }
 

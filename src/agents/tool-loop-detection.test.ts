@@ -425,7 +425,7 @@ describe("tool-loop-detection", () => {
       const readParams = { path: "/a.txt" };
       const listParams = { dir: "/workspace" };
 
-      for (let i = 0; i < WARNING_THRESHOLD - 1; i += 1) {
+      for (let i = 0; i < WARNING_THRESHOLD * 2 - 1; i += 1) {
         if (i % 2 === 0) {
           recordToolCall(state, "read", readParams, `read-${i}`);
         } else {
@@ -434,7 +434,7 @@ describe("tool-loop-detection", () => {
       }
 
       const loopResult = detectToolCallLoop(state, "list", listParams, enabledLoopDetectionConfig);
-      expectPingPongLoop(loopResult, { level: "warning", count: WARNING_THRESHOLD });
+      expectPingPongLoop(loopResult, { level: "warning", count: WARNING_THRESHOLD * 2 });
       if (loopResult.stuck) {
         expect(loopResult.message).toContain("ping-pong loop");
       }
@@ -449,14 +449,14 @@ describe("tool-loop-detection", () => {
         state,
         readParams,
         listParams,
-        count: CRITICAL_THRESHOLD - 1,
+        count: CRITICAL_THRESHOLD * 2 - 1,
         textAtIndex: (toolName) => (toolName === "read" ? "read stable" : "list stable"),
       });
 
       const loopResult = detectToolCallLoop(state, "list", listParams, enabledLoopDetectionConfig);
       expectPingPongLoop(loopResult, {
         level: "critical",
-        count: CRITICAL_THRESHOLD,
+        count: CRITICAL_THRESHOLD * 2,
         expectCriticalText: true,
       });
       if (loopResult.stuck) {
@@ -473,12 +473,12 @@ describe("tool-loop-detection", () => {
         state,
         readParams,
         listParams,
-        count: CRITICAL_THRESHOLD - 1,
+        count: CRITICAL_THRESHOLD * 2 - 1,
         textAtIndex: (toolName, index) => `${toolName} ${index}`,
       });
 
       const loopResult = detectToolCallLoop(state, "list", listParams, enabledLoopDetectionConfig);
-      expectPingPongLoop(loopResult, { level: "warning", count: CRITICAL_THRESHOLD });
+      expectPingPongLoop(loopResult, { level: "warning", count: CRITICAL_THRESHOLD * 2 });
     });
 
     it("does not flag ping-pong when alternation is broken", () => {

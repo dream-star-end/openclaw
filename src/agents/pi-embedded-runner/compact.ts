@@ -311,6 +311,43 @@ export async function compactEmbeddedPiSessionDirect(
     return fail(reason);
   }
 
+  // Resolve compaction model override if configured
+  let compactionModel: typeof model | undefined;
+  const compactionModelSpec = params.config?.agents?.defaults?.compaction?.model;
+  if (compactionModelSpec && typeof compactionModelSpec === "string") {
+    const slashIdx = compactionModelSpec.indexOf("/");
+    if (slashIdx > 0) {
+      const cProvider = compactionModelSpec.slice(0, slashIdx);
+      const cModelId = compactionModelSpec.slice(slashIdx + 1);
+      const found = modelRegistry.find(cProvider, cModelId) as typeof model | null;
+      if (found) {
+        compactionModel = found;
+        if (cProvider !== model.provider) {
+          try {
+            const cApiKeyInfo = await getApiKeyForModel({
+              model: found,
+              cfg: params.config,
+              profileId: params.authProfileId,
+              agentDir,
+            });
+            if (cApiKeyInfo.apiKey) {
+              authStorage.setRuntimeApiKey(cProvider, cApiKeyInfo.apiKey);
+            }
+          } catch (keyErr) {
+            log.warn(
+              `Failed to resolve API key for compaction model ${compactionModelSpec}: ${describeUnknownError(keyErr)}; falling back to session model`,
+            );
+            compactionModel = undefined;
+          }
+        }
+      } else {
+        log.warn(
+          `Compaction model not found in registry: ${compactionModelSpec}; falling back to session model`,
+        );
+      }
+    }
+  }
+
   await fs.mkdir(resolvedWorkspace, { recursive: true });
   const sandboxSessionKey = params.sessionKey?.trim() || params.sessionId;
   const sandbox = await resolveSandboxContext({
@@ -550,6 +587,7 @@ export async function compactEmbeddedPiSessionDirect(
         provider,
         modelId,
         model,
+        compactionModel,
       });
       // Only create an explicit resource loader when there are extension factories
       // to register; otherwise let createAgentSession use its built-in default.
