@@ -1,9 +1,10 @@
 ---
 name: coding-agent
-description: 'Delegate coding tasks to Codex, Claude Code, or Pi agents via background process. Use when: (1) building/creating new features or apps, (2) reviewing PRs (spawn in temp dir), (3) refactoring large codebases, (4) iterative coding that needs file exploration. NOT for: simple one-liner fixes (just edit), reading code (use read tool), thread-bound ACP harness requests in chat (for example spawn/run Codex or Claude Code in a Discord thread; use sessions_spawn with runtime:"acp"), or any work in ~/clawd workspace (never spawn agents here). Claude Code: use --print --permission-mode bypassPermissions (no PTY). Codex/Pi/OpenCode: pty:true required.'
+description: 'Delegate coding tasks to Codex, Claude Code, Gemini CLI, or Pi agents via background process. Use when: (1) building/creating new features or apps, (2) reviewing PRs (spawn in temp dir), (3) refactoring large codebases, (4) iterative coding that needs file exploration. NOT for: simple one-liner fixes (just edit), reading code (use read tool), thread-bound ACP harness requests in chat (for example spawn/run Codex or Claude Code in a Discord thread; use sessions_spawn with runtime:"acp"), or any work in ~/clawd workspace (never spawn agents here). Claude Code: use --print --permission-mode bypassPermissions (no PTY). Codex/Pi/OpenCode/Gemini: pty:true required.'
 metadata:
   {
-    "openclaw": { "emoji": "🧩", "requires": { "anyBins": ["claude", "codex", "opencode", "pi"] } },
+    "openclaw":
+      { "emoji": "🧩", "requires": { "anyBins": ["claude", "codex", "opencode", "pi", "gemini"] } },
   }
 ---
 
@@ -11,9 +12,9 @@ metadata:
 
 Use **bash** (with optional background mode) for all coding agent work. Simple and effective.
 
-## ⚠️ PTY Mode: Codex/Pi/OpenCode yes, Claude Code no
+## ⚠️ PTY Mode: Codex/Pi/OpenCode/Gemini yes, Claude Code no
 
-For **Codex, Pi, and OpenCode**, PTY is still required (interactive terminal apps):
+For **Codex, Pi, OpenCode, and Gemini CLI**, PTY is still required (interactive terminal apps):
 
 ```bash
 # ✅ Correct for Codex/Pi/OpenCode
@@ -184,6 +185,44 @@ bash pty:true workdir:~/project command:"opencode run 'Your task'"
 
 ---
 
+## Gemini CLI
+
+**Model:** Uses Gemini models (gemini-3-pro by default, configurable via `--model`)
+
+### Flags
+
+| Flag            | Effect                                               |
+| --------------- | ---------------------------------------------------- |
+| `"prompt"`      | Positional prompt for one-shot execution             |
+| `--yolo` / `-y` | Auto-approve all tool executions (no confirmations)  |
+| `-s`            | Enable sandbox mode (safe autonomous execution)      |
+| `--model`       | Select model (e.g. `gemini-3-pro`, `gemini-3-flash`) |
+
+### Building/Creating
+
+```bash
+# One-shot with YOLO (auto-approve) - remember PTY!
+bash pty:true workdir:~/project command:"gemini --yolo 'Build a dark mode toggle'"
+
+# Background for longer work
+bash pty:true workdir:~/project background:true command:"gemini --yolo 'Refactor the auth module'"
+
+# Sandboxed YOLO (safest autonomous mode)
+bash pty:true workdir:~/project command:"gemini -s --yolo 'Add unit tests for all API endpoints'"
+```
+
+### Reviewing PRs
+
+```bash
+# Clone to temp for safe review
+REVIEW_DIR=$(mktemp -d)
+git clone https://github.com/user/repo.git $REVIEW_DIR
+cd $REVIEW_DIR && gh pr checkout 130
+bash pty:true workdir:$REVIEW_DIR command:"gemini 'Review this PR. Run git diff origin/main and provide feedback.'"
+```
+
+---
+
 ## Pi Coding Agent
 
 ```bash
@@ -232,7 +271,8 @@ git worktree remove /tmp/issue-99
 ## ⚠️ Rules
 
 1. **Use the right execution mode per agent**:
-   - Codex/Pi/OpenCode: `pty:true`
+   - Codex/Pi/OpenCode/Gemini: `pty:true`
+   - Gemini: `--yolo` for auto-approve, `-s` for sandbox
    - Claude Code: `--print --permission-mode bypassPermissions` (no PTY required)
 2. **Respect tool choice** - if user asks for Codex, use Codex.
    - Orchestrator mode: do NOT hand-code patches yourself.
