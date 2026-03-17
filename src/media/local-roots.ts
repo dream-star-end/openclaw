@@ -23,13 +23,24 @@ function buildMediaLocalRoots(
 ): string[] {
   const resolvedStateDir = path.resolve(stateDir);
   const preferredTmpDir = options.preferredTmpDir ?? resolveCachedPreferredTmpDir();
-  return [
+  const roots = [
     preferredTmpDir,
     path.join(resolvedStateDir, "media"),
     path.join(resolvedStateDir, "agents"),
     path.join(resolvedStateDir, "workspace"),
     path.join(resolvedStateDir, "sandboxes"),
   ];
+  // Allow operators to whitelist extra directories (colon-separated).
+  const extra = process.env.OPENCLAW_MEDIA_EXTRA_ROOTS;
+  if (extra) {
+    for (const dir of extra.split(path.delimiter)) {
+      const trimmed = dir.trim();
+      if (trimmed) {
+        roots.push(path.resolve(trimmed));
+      }
+    }
+  }
+  return roots;
 }
 
 export function getDefaultMediaLocalRoots(): readonly string[] {

@@ -12,6 +12,14 @@ import type { UserProfile } from "./profile.js";
 export function extractProfileSignals(userTexts: string[]): Partial<UserProfile> | null {
   if (userTexts.length === 0) return null;
 
+  userTexts = userTexts.filter(
+    (t) =>
+      !t.includes("<scheduling-rules>") &&
+      !t.includes("<user-profile>") &&
+      !t.includes("<learned-rules>"),
+  );
+  if (userTexts.length === 0) return null;
+
   const combined = userTexts.join("\n");
   const signals: Partial<UserProfile> = {};
   let hasSignals = false;

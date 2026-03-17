@@ -187,19 +187,24 @@ function mergeProjects(
   return [...byName.values()];
 }
 
+const MAX_CORRECTIONS = 30;
+
 function mergeCorrections(base: Correction[], patch: Correction[]): Correction[] {
   const byPattern = new Map(base.map((c) => [c.pattern.toLowerCase(), c]));
   for (const c of patch) {
     const key = c.pattern.toLowerCase();
     const existing = byPattern.get(key);
     if (existing) {
-      existing.count += c.count;
+      existing.count = Math.max(existing.count, c.count);
       existing.learned = c.learned;
     } else {
       byPattern.set(key, { ...c });
     }
   }
-  return [...byPattern.values()];
+  const all = [...byPattern.values()];
+  if (all.length <= MAX_CORRECTIONS) return all;
+  // Keep highest-count corrections when the list grows too large
+  return all.sort((a, b) => b.count - a.count).slice(0, MAX_CORRECTIONS);
 }
 
 // ============================================================================

@@ -347,6 +347,7 @@ describe("handleFeishuMessage command authorization", () => {
       messageId: "om_parent_001",
       chatId: "oc-group",
       content: "quoted content",
+      rawContent: '{"text":"quoted content"}',
       contentType: "text",
     });
 

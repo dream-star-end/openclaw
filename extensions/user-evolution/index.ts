@@ -19,6 +19,12 @@ import { extractProfileSignals } from "./src/extractor.js";
 import { FeedbackStore, detectImplicitFeedback } from "./src/feedback.js";
 import { ProfileStore, profileToSummary } from "./src/profile.js";
 import { ReflectionEngine } from "./src/reflection.js";
+import {
+  TaskAuditor,
+  loadAuditConfig,
+  saveAuditConfig,
+  type AuditConfig,
+} from "./src/task-auditor.js";
 import { WorkflowTracker } from "./src/workflow-tracker.js";
 
 const plugin = {
@@ -40,10 +46,11 @@ const plugin = {
       join(homedir(), ".openclaw", "workspace");
 
     const profileStore = new ProfileStore(workspaceDir);
-    const feedbackStore = new FeedbackStore(workspaceDir);
+    const feedbackStore = new FeedbackStore(workspaceDir, cfg.feedbackDetection.maxEntries);
     const reflectionEngine = new ReflectionEngine(profileStore, feedbackStore, workspaceDir);
     const workflowTracker = new WorkflowTracker(workspaceDir);
     const commitmentTracker = new CommitmentTracker(workspaceDir);
+    const taskAuditor = new TaskAuditor();
 
     api.logger.info("user-evolution: plugin registered");
 
@@ -53,11 +60,8 @@ const plugin = {
 
     const SCHEDULING_ENFORCEMENT_RULE =
       `<scheduling-rules>\n` +
-      `When you promise periodic actions (reporting, monitoring, checking, reminding), ` +
-      `you MUST use the cron tool to create a scheduled task. ` +
-      `Do NOT just promise — schedule it. If cron.add fails, tell the user explicitly.\n` +
-      `当你承诺定期执行某项操作时（汇报、监控、检查、提醒），必须使用 cron 工具创建定时任务。` +
-      `不要只是口头承诺，要实际调度。如果 cron.add 失败，必须明确告知用户。\n` +
+      `承诺定期操作（汇报、监控、检查、提醒）时，必须用 cron 工具创建定时任务。` +
+      `不要只口头承诺。cron.add 失败须告知用户。\n` +
       `</scheduling-rules>`;
 
     api.on("before_prompt_build", async () => {
@@ -73,16 +77,6 @@ const plugin = {
           // No rules file yet
         }
 
-        const learnedPatterns = await workflowTracker.getLearnedPatterns();
-        const workflowHints =
-          learnedPatterns.length > 0
-            ? learnedPatterns
-                .slice(0, 5)
-                .map((p) => `- ${p.sequence.join(" -> ")} (seen ${p.count}x)`)
-                .join("\n")
-            : "";
-
-        // Always inject scheduling enforcement rule
         const parts: string[] = [SCHEDULING_ENFORCEMENT_RULE];
         if (summary) {
           parts.push(`<user-profile>\n${summary}\n</user-profile>`);
@@ -90,11 +84,18 @@ const plugin = {
         if (rules) {
           parts.push(`<learned-rules>\n${rules}\n</learned-rules>`);
         }
-        if (workflowHints) {
-          parts.push(
-            `<workflow-patterns>\nThe user commonly follows these tool sequences. ` +
-              `Consider proactively suggesting the next step when you recognize a pattern:\n${workflowHints}\n</workflow-patterns>`,
-          );
+
+        if (cfg.workflowTracking.inject) {
+          const learnedPatterns = await workflowTracker.getLearnedPatterns();
+          if (learnedPatterns.length > 0) {
+            const workflowHints = learnedPatterns
+              .slice(0, 5)
+              .map((p) => `- ${p.sequence.join(" -> ")} (seen ${p.count}x)`)
+              .join("\n");
+            parts.push(
+              `<workflow-patterns>\nCommon tool sequences:\n${workflowHints}\n</workflow-patterns>`,
+            );
+          }
         }
 
         return { prependContext: parts.join("\n\n") };
@@ -110,6 +111,8 @@ const plugin = {
     if (cfg.profileExtraction.enabled) {
       api.on("agent_end", async (event, ctx) => {
         if (!event.success || !event.messages || event.messages.length === 0) return;
+        const sk = ctx.sessionKey ?? "";
+        if (sk.includes(":cron:") || sk.includes(":heartbeat")) return;
 
         try {
           const userTexts = extractUserTexts(event.messages);
@@ -138,23 +141,39 @@ const plugin = {
             }
           }
 
-          // Detect unbacked scheduling commitments in assistant replies
+          // Detect unbacked commitments in assistant replies (all categories)
           const assistantTexts = extractAssistantTexts(event.messages);
           for (const text of assistantTexts) {
             const commitments = commitmentTracker.detectCommitments(text);
-            if (commitments.length > 0 && !commitmentTracker.hasCronAdd()) {
-              for (const commitment of commitments) {
+            for (const commitment of commitments) {
+              const backed = commitmentTracker.isCommitmentBacked(commitment);
+              if (!backed) {
                 await commitmentTracker.recordUnbacked({
                   timestamp: new Date().toISOString(),
                   agentId: ctx.agentId,
-                  commitment,
-                  cronAdded: false,
+                  commitment: commitment.text,
+                  category: commitment.category,
+                  cronAdded: commitmentTracker.hasCronAdd(),
+                  toolBacked: false,
                   channel: ctx.messageProvider,
                 });
+                api.logger.warn(
+                  `user-evolution: unbacked ${commitment.category} commitment: ${commitment.text}`,
+                );
               }
-              api.logger.warn(
-                `user-evolution: unbacked scheduling commitment detected: ${commitments[0]}`,
-              );
+            }
+          }
+
+          // Check for stalled tasks on this agent and log a warning
+          if (ctx.agentId) {
+            try {
+              const stalled = await taskAuditor.checkStalledForAgent(ctx.agentId);
+              if (stalled.length > 0) {
+                const names = stalled.map((t) => `"${t.name}" (${t.stalledMinutes}min)`).join(", ");
+                api.logger.warn(`user-evolution: ${ctx.agentId} has stalled tasks: ${names}`);
+              }
+            } catch {
+              // non-critical; don't fail the turn
             }
           }
 
@@ -172,14 +191,15 @@ const plugin = {
 
     api.on("session_end", async () => {
       try {
-        // Flush workflow patterns from this session
-        const learnedPatterns = await workflowTracker.flushSession();
-        if (learnedPatterns.length > 0) {
-          const patternStrings = learnedPatterns.map((p) => p.sequence.join(" -> "));
-          await profileStore.mergeUpdate({
-            workflow: { commonPatterns: patternStrings },
-          });
-          api.logger.info(`user-evolution: ${learnedPatterns.length} workflow patterns promoted`);
+        if (cfg.workflowTracking.enabled) {
+          const learnedPatterns = await workflowTracker.flushSession();
+          if (learnedPatterns.length > 0) {
+            const patternStrings = learnedPatterns.map((p) => p.sequence.join(" -> "));
+            await profileStore.mergeUpdate({
+              workflow: { commonPatterns: patternStrings },
+            });
+            api.logger.info(`user-evolution: ${learnedPatterns.length} workflow patterns promoted`);
+          }
         }
 
         // Feed unbacked commitments into feedback store for reflection
@@ -218,7 +238,11 @@ const plugin = {
     // ========================================================================
 
     api.on("after_tool_call", (event) => {
-      workflowTracker.recordToolCall(event.toolName);
+      if (cfg.workflowTracking.enabled) {
+        workflowTracker.recordToolCall(event.toolName);
+      }
+
+      commitmentTracker.recordToolCall(event.toolName);
 
       // Detect successful cron.add calls for commitment tracking
       if (event.toolName === "cron" && !event.error) {
@@ -399,6 +423,21 @@ const plugin = {
     });
 
     // ========================================================================
+    // Command: /audit — task audit control
+    // ========================================================================
+
+    api.registerCommand({
+      name: "audit",
+      description:
+        "Task audit: /audit status | run | interval <min> | agent <id> | stalled <min> | abandoned <min>",
+      acceptsArgs: true,
+      handler: async (ctx) => {
+        const args = (ctx.args ?? "status").trim();
+        return await handleAuditCommand(args, taskAuditor, commitmentTracker, api.logger);
+      },
+    });
+
+    // ========================================================================
     // CLI: evolution subcommands
     // ========================================================================
 
@@ -443,6 +482,54 @@ const plugin = {
           .action(async () => {
             await profileStore.reset();
             console.log("Profile reset. Feedback log preserved.");
+          });
+
+        // --- Audit subcommands ---
+        const audit = evo.command("audit").description("Task audit commands");
+
+        audit
+          .command("status")
+          .description("Show audit configuration")
+          .action(async () => {
+            const cfg = await loadAuditConfig();
+            console.log(JSON.stringify(cfg, null, 2));
+          });
+
+        audit
+          .command("run")
+          .description("Run a full audit now")
+          .action(async () => {
+            const result = await taskAuditor.audit(commitmentTracker);
+            console.log(taskAuditor.formatReport(result));
+          });
+
+        audit
+          .command("interval")
+          .argument("<minutes>", "Audit interval in minutes")
+          .description("Set audit interval")
+          .action(async (minutes: string) => {
+            const min = parseInt(minutes, 10);
+            if (isNaN(min) || min < 1) {
+              console.error("Invalid interval. Must be a positive integer.");
+              return;
+            }
+            const cfg = await loadAuditConfig();
+            cfg.intervalMinutes = min;
+            await saveAuditConfig(cfg);
+            await syncCronInterval(min);
+            console.log(`Audit interval set to ${min} minutes.`);
+          });
+
+        audit
+          .command("agent")
+          .argument("<agentId>", "Agent ID to use as auditor")
+          .description("Set the auditor agent")
+          .action(async (agentId: string) => {
+            const cfg = await loadAuditConfig();
+            cfg.auditorAgentId = agentId;
+            await saveAuditConfig(cfg);
+            await syncCronAgent(agentId);
+            console.log(`Auditor agent set to "${agentId}".`);
           });
       },
       { commands: ["evolution"] },
@@ -507,6 +594,151 @@ function extractUserTexts(messages: unknown[]): string[] {
 
 function extractAssistantTexts(messages: unknown[]): string[] {
   return extractMessageTexts(messages, "assistant");
+}
+
+// ============================================================================
+// /audit command handler
+// ============================================================================
+
+async function handleAuditCommand(
+  args: string,
+  auditor: TaskAuditor,
+  tracker: CommitmentTracker,
+  logger: { info: (msg: string) => void; warn: (msg: string) => void },
+): Promise<{ text: string }> {
+  const parts = args.split(/\s+/);
+  const sub = parts[0]?.toLowerCase() ?? "status";
+  const val = parts[1];
+
+  try {
+    switch (sub) {
+      case "status": {
+        const cfg = await loadAuditConfig();
+        return {
+          text:
+            `Audit Config:\n` +
+            `  Interval: ${cfg.intervalMinutes} min\n` +
+            `  Auditor Agent: ${cfg.auditorAgentId}\n` +
+            `  Stalled threshold: ${cfg.stalledThresholdMinutes} min\n` +
+            `  Abandoned threshold: ${cfg.abandonedThresholdMinutes} min\n` +
+            `  Delivery: ${cfg.delivery.channel} → ${cfg.delivery.to}`,
+        };
+      }
+
+      case "run": {
+        const result = await auditor.audit(tracker);
+        return { text: auditor.formatReport(result) };
+      }
+
+      case "interval": {
+        const min = parseInt(val, 10);
+        if (isNaN(min) || min < 1) return { text: "Usage: /audit interval <minutes>" };
+        const cfg = await loadAuditConfig();
+        cfg.intervalMinutes = min;
+        await saveAuditConfig(cfg);
+        await syncCronInterval(min);
+        logger.info(`user-evolution: audit interval set to ${min}min`);
+        return { text: `Audit interval updated to ${min} minutes.` };
+      }
+
+      case "agent": {
+        if (!val) return { text: "Usage: /audit agent <agentId>" };
+        const cfg = await loadAuditConfig();
+        cfg.auditorAgentId = val;
+        await saveAuditConfig(cfg);
+        await syncCronAgent(val);
+        logger.info(`user-evolution: auditor agent set to ${val}`);
+        return { text: `Auditor agent updated to "${val}".` };
+      }
+
+      case "stalled": {
+        const min = parseInt(val, 10);
+        if (isNaN(min) || min < 1) return { text: "Usage: /audit stalled <minutes>" };
+        const cfg = await loadAuditConfig();
+        cfg.stalledThresholdMinutes = min;
+        await saveAuditConfig(cfg);
+        return { text: `Stalled threshold updated to ${min} minutes.` };
+      }
+
+      case "abandoned": {
+        const min = parseInt(val, 10);
+        if (isNaN(min) || min < 1) return { text: "Usage: /audit abandoned <minutes>" };
+        const cfg = await loadAuditConfig();
+        cfg.abandonedThresholdMinutes = min;
+        await saveAuditConfig(cfg);
+        return { text: `Abandoned threshold updated to ${min} minutes.` };
+      }
+
+      default:
+        return {
+          text:
+            "Usage: /audit <status|run|interval|agent|stalled|abandoned> [value]\n" +
+            "  status               — Show current audit config\n" +
+            "  run                  — Run audit now\n" +
+            "  interval <minutes>   — Set audit interval\n" +
+            "  agent <agentId>      — Set auditor agent\n" +
+            "  stalled <minutes>    — Set stalled threshold\n" +
+            "  abandoned <minutes>  — Set abandoned threshold",
+        };
+    }
+  } catch (err) {
+    return { text: `Audit command error: ${String(err)}` };
+  }
+}
+
+// ============================================================================
+// Cron sync helpers — update task-audit cron job when config changes
+// ============================================================================
+
+const AUDIT_CRON_ID = "task-audit";
+
+async function readCronJobs(): Promise<{
+  data: { version: number; jobs: Array<Record<string, unknown>> };
+  path: string;
+}> {
+  const cronPath = join(homedir(), ".openclaw", "cron", "jobs.json");
+  try {
+    const raw = await fs.promises.readFile(cronPath, "utf-8");
+    return { data: JSON.parse(raw), path: cronPath };
+  } catch {
+    return { data: { version: 1, jobs: [] }, path: cronPath };
+  }
+}
+
+async function writeCronJobs(
+  data: { version: number; jobs: Array<Record<string, unknown>> },
+  cronPath: string,
+): Promise<void> {
+  await fs.promises.writeFile(cronPath, JSON.stringify(data, null, 2), "utf-8");
+}
+
+function minutesToCronExpr(minutes: number): string {
+  if (minutes <= 0) return "0 * * * *";
+  if (minutes < 60) return `*/${minutes} * * * *`;
+  const hours = Math.round(minutes / 60);
+  if (hours >= 24) return "0 0 * * *";
+  return `0 */${hours} * * *`;
+}
+
+async function syncCronInterval(minutes: number): Promise<void> {
+  const { data, path: cronPath } = await readCronJobs();
+  const job = data.jobs.find((j) => j.id === AUDIT_CRON_ID);
+  if (job) {
+    const schedule = job.schedule as Record<string, unknown> | undefined;
+    if (schedule) {
+      schedule.expr = minutesToCronExpr(minutes);
+    }
+    await writeCronJobs(data, cronPath);
+  }
+}
+
+async function syncCronAgent(agentId: string): Promise<void> {
+  const { data, path: cronPath } = await readCronJobs();
+  const job = data.jobs.find((j) => j.id === AUDIT_CRON_ID);
+  if (job) {
+    job.agentId = agentId;
+    await writeCronJobs(data, cronPath);
+  }
 }
 
 export default plugin;

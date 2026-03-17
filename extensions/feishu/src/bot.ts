@@ -10,6 +10,7 @@ import {
   normalizeAgentId,
   recordPendingHistoryEntryIfEnabled,
   resolveOpenProviderRuntimeGroupPolicy,
+  getAgentScopedMediaLocalRoots,
   resolveDefaultGroupPolicy,
   warnMissingProviderGroupPolicyFallbackOnce,
 } from "openclaw/plugin-sdk/feishu";
@@ -1253,12 +1254,13 @@ export async function handleFeishuMessage(params: {
         if (quotedMsg) {
           const quotedMediaTypes = ["image", "file", "audio", "video", "sticker", "post"];
           if (quotedMediaTypes.includes(quotedMsg.contentType) && mediaList.length === 0) {
-            // Quoted message is media — download it so the agent can see it
+            // Use rawContent (original JSON) for media key extraction, not the
+            // human-readable content which has already been transformed.
             const quotedMedia = await resolveFeishuMediaList({
               cfg,
               messageId: quotedMsg.messageId,
               messageType: quotedMsg.contentType,
-              content: quotedMsg.content,
+              content: quotedMsg.rawContent,
               maxBytes: mediaMaxBytes,
               log,
               accountId: account.accountId,
@@ -1450,6 +1452,7 @@ export async function handleFeishuMessage(params: {
             mentionTargets: ctx.mentionTargets,
             accountId: account.accountId,
             messageCreateTimeMs,
+            mediaLocalRoots: getAgentScopedMediaLocalRoots(cfg, agentId),
           });
 
           log(
@@ -1548,6 +1551,7 @@ export async function handleFeishuMessage(params: {
         mentionTargets: ctx.mentionTargets,
         accountId: account.accountId,
         messageCreateTimeMs,
+        mediaLocalRoots: getAgentScopedMediaLocalRoots(cfg, route.agentId),
       });
 
       log(`feishu[${account.accountId}]: dispatching to agent (session=${route.sessionKey})`);

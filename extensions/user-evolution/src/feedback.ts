@@ -92,9 +92,11 @@ export function detectImplicitFeedback(
 
 export class FeedbackStore {
   private filePath: string;
+  private maxEntries: number;
 
-  constructor(workspaceDir: string) {
+  constructor(workspaceDir: string, maxEntries = 500) {
     this.filePath = join(workspaceDir, FEEDBACK_FILENAME);
+    this.maxEntries = maxEntries;
   }
 
   async append(entry: FeedbackEntry): Promise<void> {
@@ -102,6 +104,20 @@ export class FeedbackStore {
     await fs.promises.mkdir(dir, { recursive: true });
     const line = JSON.stringify(entry) + "\n";
     await fs.promises.appendFile(this.filePath, line, "utf-8");
+    await this.rotateIfNeeded();
+  }
+
+  /** Truncate to the most recent maxEntries when the file grows too large */
+  private async rotateIfNeeded(): Promise<void> {
+    try {
+      const all = await this.readAll();
+      if (all.length <= this.maxEntries) return;
+      const kept = all.slice(-this.maxEntries);
+      const content = kept.map((e) => JSON.stringify(e)).join("\n") + "\n";
+      await fs.promises.writeFile(this.filePath, content, "utf-8");
+    } catch {
+      // non-critical
+    }
   }
 
   async readAll(): Promise<FeedbackEntry[]> {

@@ -61,7 +61,7 @@ describe("ProfileStore", () => {
     expect(updated.domain.techStack).toEqual(["React", "TypeScript", "Node.js"]);
   });
 
-  it("mergeUpdate increments correction count", async () => {
+  it("mergeUpdate keeps max correction count", async () => {
     await store.mergeUpdate({
       corrections: [{ pattern: "no comments", learned: "2026-01-01", count: 1 }],
     });
@@ -69,7 +69,7 @@ describe("ProfileStore", () => {
       corrections: [{ pattern: "no comments", learned: "2026-01-02", count: 1 }],
     });
     expect(updated.corrections).toHaveLength(1);
-    expect(updated.corrections[0].count).toBe(2);
+    expect(updated.corrections[0].count).toBe(1);
     expect(updated.corrections[0].learned).toBe("2026-01-02");
   });
 

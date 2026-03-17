@@ -5,14 +5,26 @@ export type EvolutionConfig = {
   };
   feedbackDetection: {
     enabled: boolean;
+    maxEntries: number;
   };
   reflection: {
     enabled: boolean;
     minFeedbackCount: number;
   };
+  workflowTracking: {
+    /** Record tool-call sequences per session */
+    enabled: boolean;
+    /** Inject learned patterns into the system prompt */
+    inject: boolean;
+  };
 };
 
-const ALLOWED_ROOT_KEYS = ["profileExtraction", "feedbackDetection", "reflection"];
+const ALLOWED_ROOT_KEYS = [
+  "profileExtraction",
+  "feedbackDetection",
+  "reflection",
+  "workflowTracking",
+];
 
 export const evolutionConfigSchema = {
   parse(value: unknown): EvolutionConfig {
@@ -30,6 +42,7 @@ export const evolutionConfigSchema = {
     const pe = (cfg.profileExtraction ?? {}) as Record<string, unknown>;
     const fd = (cfg.feedbackDetection ?? {}) as Record<string, unknown>;
     const rf = (cfg.reflection ?? {}) as Record<string, unknown>;
+    const wt = (cfg.workflowTracking ?? {}) as Record<string, unknown>;
 
     return {
       profileExtraction: {
@@ -38,10 +51,15 @@ export const evolutionConfigSchema = {
       },
       feedbackDetection: {
         enabled: fd.enabled !== false,
+        maxEntries: typeof fd.maxEntries === "number" ? fd.maxEntries : 500,
       },
       reflection: {
         enabled: rf.enabled !== false,
         minFeedbackCount: typeof rf.minFeedbackCount === "number" ? rf.minFeedbackCount : 5,
+      },
+      workflowTracking: {
+        enabled: wt.enabled !== false,
+        inject: wt.inject === true,
       },
     };
   },
