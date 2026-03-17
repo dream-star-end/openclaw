@@ -6,7 +6,6 @@ import { resolveBrowserControlAuth } from "./control-auth.js";
 import {
   createBrowserControlContext,
   startBrowserControlServiceFromConfig,
-  stopBrowserControlService,
 } from "./control-service.js";
 import { createBrowserRouteDispatcher } from "./routes/dispatcher.js";
 
@@ -99,38 +98,38 @@ function withLoopbackBrowserAuth(
   });
 }
 
-let lastBrowserRestartAttempt = 0;
-const BROWSER_RESTART_COOLDOWN_MS = 60_000;
-
 const BROWSER_TOOL_MODEL_HINT =
   "Do NOT retry the browser tool — it will keep failing. " +
   "Use an alternative approach or inform the user that the browser is currently unavailable.";
 
-type BrowserErrorCategory = "timeout" | "connection" | "service" | "unknown";
+const BROWSER_SERVICE_RATE_LIMIT_MESSAGE =
+  "Browser service rate limit reached. " +
+  "Wait for the current session to complete, or retry later.";
 
-function classifyBrowserError(err: unknown): BrowserErrorCategory {
-  const msg = String(err).toLowerCase();
-  if (
-    msg.includes("timed out") ||
-    msg.includes("timeout") ||
-    msg.includes("aborted") ||
-    msg.includes("abort") ||
-    msg.includes("aborterror")
-  ) {
-    return "timeout";
+const BROWSERBASE_RATE_LIMIT_MESSAGE =
+  "Browserbase rate limit reached (max concurrent sessions). " +
+  "Wait for the current session to complete, or upgrade your plan.";
+
+function isRateLimitStatus(status: number): boolean {
+  return status === 429;
+}
+
+function isBrowserbaseUrl(url: string): boolean {
+  if (!isAbsoluteHttp(url)) {
+    return false;
   }
-  if (
-    msg.includes("econnrefused") ||
-    msg.includes("econnreset") ||
-    msg.includes("socket hang up") ||
-    msg.includes("fetch failed")
-  ) {
-    return "connection";
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "browserbase.com" || host.endsWith(".browserbase.com");
+  } catch {
+    return false;
   }
-  if (msg.includes("target closed") || msg.includes("page crashed") || msg.includes("404:")) {
-    return "service";
-  }
-  return "unknown";
+}
+
+export function resolveBrowserRateLimitMessage(url: string): string {
+  return isBrowserbaseUrl(url)
+    ? BROWSERBASE_RATE_LIMIT_MESSAGE
+    : BROWSER_SERVICE_RATE_LIMIT_MESSAGE;
 }
 
 function resolveBrowserFetchOperatorHint(url: string): string {
@@ -154,6 +153,14 @@ function appendBrowserToolModelHint(message: string): string {
   return `${message} ${BROWSER_TOOL_MODEL_HINT}`;
 }
 
+async function discardResponseBody(res: Response): Promise<void> {
+  try {
+    await res.body?.cancel();
+  } catch {
+    // Best effort only; we're already returning a stable error message.
+  }
+}
+
 function enhanceDispatcherPathError(url: string, err: unknown): Error {
   const msg = normalizeErrorMessage(err);
   const suffix = `${resolveBrowserFetchOperatorHint(url)} ${BROWSER_TOOL_MODEL_HINT}`;
@@ -162,47 +169,16 @@ function enhanceDispatcherPathError(url: string, err: unknown): Error {
 }
 
 function enhanceBrowserFetchError(url: string, err: unknown, timeoutMs: number): Error {
-  const isLocal = !isAbsoluteHttp(url) || isLoopbackHttpUrl(url);
   const operatorHint = resolveBrowserFetchOperatorHint(url);
-
-  const category = classifyBrowserError(err);
   const msg = String(err);
-
-  // Category-specific model hints so LLM can make smarter recovery decisions.
-  const modelHints: Record<BrowserErrorCategory, string> = {
-    timeout:
-      "The browser operation timed out. " +
-      "If you were taking a snapshot, try action=snapshot with a simpler scope (e.g. selector or interactive=true). " +
-      "Do NOT retry the exact same call.",
-    connection:
-      "Do NOT retry the browser tool — the browser service is unreachable and will keep failing. " +
-      "Use an alternative approach or inform the user that the browser is currently unavailable.",
-    service:
-      "The page or tab may have navigated away or crashed. " +
-      "Try action=snapshot first to see the current page state, then re-attempt your action.",
-    unknown:
-      "Do NOT retry the browser tool — it will keep failing. " +
-      "Use an alternative approach or inform the user that the browser is currently unavailable.",
-  };
-  const modelHint = modelHints[category];
-
-  // Attempt auto-restart for local timeouts. Background it so we don't block the throwing error path.
-  if (isLocal && category === "timeout") {
-    const now = Date.now();
-    if (now - lastBrowserRestartAttempt > BROWSER_RESTART_COOLDOWN_MS) {
-      lastBrowserRestartAttempt = now;
-      void (async () => {
-        try {
-          await stopBrowserControlService();
-          await startBrowserControlServiceFromConfig();
-        } catch {
-          // Ignore restart failures in background
-        }
-      })();
-    }
-  }
-
-  if (category === "timeout") {
+  const msgLower = msg.toLowerCase();
+  const looksLikeTimeout =
+    msgLower.includes("timed out") ||
+    msgLower.includes("timeout") ||
+    msgLower.includes("aborted") ||
+    msgLower.includes("abort") ||
+    msgLower.includes("aborterror");
+  if (looksLikeTimeout) {
     return new Error(
       appendBrowserToolModelHint(
         `Can't reach the OpenClaw browser control service (timed out after ${timeoutMs}ms). ${operatorHint}`,
@@ -210,7 +186,9 @@ function enhanceBrowserFetchError(url: string, err: unknown, timeoutMs: number):
     );
   }
   return new Error(
-    `Can't reach the OpenClaw browser control service [${category}]. ${operatorHint} ${modelHint} (${msg})`,
+    appendBrowserToolModelHint(
+      `Can't reach the OpenClaw browser control service. ${operatorHint} (${msg})`,
+    ),
   );
 }
 
@@ -235,6 +213,13 @@ async function fetchHttpJson<T>(
   try {
     const res = await fetch(url, { ...init, signal: ctrl.signal });
     if (!res.ok) {
+      if (isRateLimitStatus(res.status)) {
+        // Do not reflect upstream response text into the error surface (log/agent injection risk)
+        await discardResponseBody(res);
+        throw new BrowserServiceError(
+          `${resolveBrowserRateLimitMessage(url)} ${BROWSER_TOOL_MODEL_HINT}`,
+        );
+      }
       const text = await res.text().catch(() => "");
       throw new BrowserServiceError(text || `HTTP ${res.status}`);
     }
@@ -329,6 +314,12 @@ export async function fetchBrowserJson<T>(
     });
 
     if (result.status >= 400) {
+      if (isRateLimitStatus(result.status)) {
+        // Do not reflect upstream response text into the error surface (log/agent injection risk)
+        throw new BrowserServiceError(
+          `${resolveBrowserRateLimitMessage(url)} ${BROWSER_TOOL_MODEL_HINT}`,
+        );
+      }
       const message =
         result.body && typeof result.body === "object" && "error" in result.body
           ? String((result.body as { error?: unknown }).error)

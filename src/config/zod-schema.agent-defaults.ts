@@ -18,6 +18,7 @@ export const AgentDefaultsSchema = z
   .object({
     model: AgentModelSchema.optional(),
     imageModel: AgentModelSchema.optional(),
+    imageGenerationModel: AgentModelSchema.optional(),
     pdfModel: AgentModelSchema.optional(),
     pdfMaxBytesMb: z.number().positive().optional(),
     pdfMaxPages: z.number().int().positive().optional(),
@@ -36,7 +37,6 @@ export const AgentDefaultsSchema = z
       )
       .optional(),
     workspace: z.string().optional(),
-    sharedWorkspace: z.string().optional(),
     repoRoot: z.string().optional(),
     skipBootstrap: z.boolean().optional(),
     bootstrapMaxChars: z.number().int().positive().optional(),
@@ -88,14 +88,11 @@ export const AgentDefaultsSchema = z
     compaction: z
       .object({
         mode: z.union([z.literal("default"), z.literal("safeguard")]).optional(),
-        model: z
-          .string()
-          .regex(/^.+\/.+$/, "Expected provider/modelId format")
-          .optional(),
         reserveTokens: z.number().int().nonnegative().optional(),
         keepRecentTokens: z.number().int().positive().optional(),
         reserveTokensFloor: z.number().int().nonnegative().optional(),
         maxHistoryShare: z.number().min(0.1).max(0.9).optional(),
+        customInstructions: z.string().optional(),
         identifierPolicy: z
           .union([z.literal("strict"), z.literal("off"), z.literal("custom")])
           .optional(),
@@ -108,7 +105,10 @@ export const AgentDefaultsSchema = z
           })
           .strict()
           .optional(),
+        postIndexSync: z.enum(["off", "async", "await"]).optional(),
         postCompactionSections: z.array(z.string()).optional(),
+        model: z.string().optional(),
+        timeoutSeconds: z.number().int().positive().optional(),
         memoryFlush: z
           .object({
             enabled: z.boolean().optional(),
@@ -194,17 +194,6 @@ export const AgentDefaultsSchema = z
       .strict()
       .optional(),
     sandbox: AgentSandboxSchema,
-    activityMonitor: z
-      .object({
-        enabled: z.boolean().optional(),
-        channel: z.string().optional(),
-        to: z.string().optional(),
-        accountId: z.string().optional(),
-        throttleSeconds: z.number().int().positive().optional(),
-        events: z.array(z.string()).optional(),
-      })
-      .strict()
-      .optional(),
   })
   .strict()
   .optional();
