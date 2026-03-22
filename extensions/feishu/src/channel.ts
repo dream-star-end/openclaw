@@ -447,10 +447,52 @@ export const feishuPlugin: ChannelPlugin<ResolvedFeishuAccount> = {
             ? (ctx.params.card as Record<string, unknown>)
             : undefined;
         const text = readFirstString(ctx.params, ["text", "message"]);
-        if (!card && !text) {
-          throw new Error(`Feishu ${ctx.action} requires text/message or card.`);
+        const mediaUrl = readFirstString(ctx.params, [
+          "mediaUrl",
+          "media_url",
+          "fileUrl",
+          "file_url",
+          "filePath",
+          "file_path",
+          "file",
+          "video",
+          "image",
+          "audio",
+        ]);
+        if (!card && !text && !mediaUrl) {
+          throw new Error(
+            `Feishu ${ctx.action} requires text/message, card, or mediaUrl/filePath.`,
+          );
         }
         const runtime = await loadFeishuChannelRuntime();
+
+        if (mediaUrl) {
+          if (text) {
+            await runtime.sendMessageFeishu({
+              cfg: ctx.cfg,
+              to,
+              text,
+              accountId: ctx.accountId ?? undefined,
+              replyToMessageId,
+              replyInThread: ctx.action === "thread-reply",
+            });
+          }
+          const result = await runtime.sendMediaFeishu({
+            cfg: ctx.cfg,
+            to,
+            mediaUrl,
+            accountId: ctx.accountId ?? undefined,
+            replyToMessageId,
+            replyInThread: ctx.action === "thread-reply",
+          });
+          return jsonActionResult({
+            ok: true,
+            channel: "feishu",
+            action: ctx.action,
+            ...result,
+          });
+        }
+
         const result = card
           ? await runtime.sendCardFeishu({
               cfg: ctx.cfg,

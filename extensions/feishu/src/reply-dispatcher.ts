@@ -395,7 +395,10 @@ export function createFeishuReplyDispatcher(params: CreateFeishuReplyDispatcherP
             }
             if (info?.kind === "final") {
               streamText = mergeStreamingText(streamText, text);
-              await closeStreaming();
+              // Flush accumulated content to the card but defer close to onIdle,
+              // so multiple final payloads (e.g. verbose notices + response)
+              // merge into a single card instead of causing duplicate messages.
+              flushStreamingCardUpdate(buildCombinedStreamText(reasoningText, streamText));
               deliveredFinalTexts.add(text);
             }
             // Send media even when streaming handled the text
