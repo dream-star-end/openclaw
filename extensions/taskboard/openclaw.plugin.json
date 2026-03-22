@@ -1,0 +1,15 @@
+{
+  "id": "taskboard",
+  "name": "Taskboard",
+  "description": "Task management for AI agents — create, delegate, track, and report on tasks.",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "storePath": {
+        "type": "string",
+        "description": "Directory to store task data. Defaults to ~/.openclaw/taskboard"
+      }
+    }
+  }
+}

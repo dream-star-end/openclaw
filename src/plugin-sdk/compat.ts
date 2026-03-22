@@ -50,3 +50,15 @@ export {
   resolveBlueBubblesGroupToolPolicy,
 } from "../../extensions/bluebubbles/runtime-api.js";
 export { collectBlueBubblesStatusIssues } from "../channels/plugins/status-issues/bluebubbles.js";
+
+// Compat exports for external plugins (openclaw-weixin etc.)
+export { resolvePreferredOpenClawTmpDir } from "../infra/tmp-openclaw-dir.js";
+export { buildChannelConfigSchema } from "../channels/plugins/config-schema.js";
+export { withFileLock } from "./file-lock.js";
+export { DEFAULT_ACCOUNT_ID, normalizeAccountId } from "../routing/session-key.js";
+export { stripMarkdown } from "../line/markdown-to-line.js";
+export { createTypingCallbacks } from "../channels/typing.js";
+export {
+  resolveDirectDmAuthorizationOutcome,
+  resolveSenderCommandAuthorizationWithRuntime,
+} from "./command-auth.js";

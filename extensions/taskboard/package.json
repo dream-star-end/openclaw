@@ -1,0 +1,28 @@
+{
+  "name": "@dengxuan1/openclaw-taskboard",
+  "version": "0.1.0",
+  "description": "Task management for AI agents — create, delegate, track, and report on tasks",
+  "type": "module",
+  "dependencies": {
+    "@sinclair/typebox": "0.34.48"
+  },
+  "devDependencies": {
+    "openclaw": "workspace:*"
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.3.14"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ],
+    "install": {
+      "npmSpec": "@dengxuan1/openclaw-taskboard",
+      "localPath": "extensions/taskboard",
+      "defaultChoice": "npm"
+    },
+    "release": {
+      "publishToNpm": true
+    }
+  }
+}
